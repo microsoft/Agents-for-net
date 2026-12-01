@@ -66,12 +66,12 @@ public static class ApiComparer
                     oldSymbol?.ExperimentalDiagnosticId, newSymbol?.ExperimentalDiagnosticId));
                 var symbol = newSymbol ?? oldSymbol!;
                 var added = oldSymbol is null;
-                foreach (var member in symbol.Members.Where(member => member.ExperimentalDiagnosticId is not null))
+                foreach (var member in symbol.Members.Where(member => ExperimentalId(member, symbol) is not null))
                 {
                     changes.Add(new RawChange(added ? "member-added" : "member-removed", symbolName, member.Name,
                         added ? null : member.Signature, added ? member.Signature : null,
                         added ? "non-breaking" : "breaking", before.TargetFramework,
-                        added ? null : member.ExperimentalDiagnosticId, added ? member.ExperimentalDiagnosticId : null));
+                        added ? null : ExperimentalId(member, symbol), added ? ExperimentalId(member, symbol) : null));
                 }
                 continue;
             }
@@ -155,7 +155,7 @@ public static class ApiComparer
                 }
                 var oldId = ExperimentalId(oldMember, before);
                 var newId = ExperimentalId(matching, after);
-                if (oldMember.ExperimentalDiagnosticId != matching.ExperimentalDiagnosticId && oldId != newId)
+                if (oldId != newId)
                 {
                     AddMemberChange("experimental-status-changed", oldMember, matching, oldId, newId, "potentially-breaking");
                 }
