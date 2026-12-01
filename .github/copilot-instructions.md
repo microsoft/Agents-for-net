@@ -63,10 +63,14 @@ public class MyAgent : AgentApplication
 builder.AddAgent<MyAgent>();
 builder.Services.AddSingleton<IStorage, MemoryStorage>();
 builder.AddAgentAuthorization(ConfigureAuthentication);
-app.MapAgentApplicationEndpoints(requireAuth: !app.Environment.IsDevelopment());
+app.MapDefaultAgentEndpoints();
 ```
 
 See `src/samples/EmptyAgent/Program.cs` for the canonical minimal example.
+
+HTTP authentication defaults to required in every environment. Anonymous local Playground testing
+uses `AGENTSSDK_ALLOW_ANONYMOUS=true` in the launch profile's `environmentVariables`, not an
+environment-name check. Unauthenticated identities must never acquire channel credentials.
 
 ### Extensions
 

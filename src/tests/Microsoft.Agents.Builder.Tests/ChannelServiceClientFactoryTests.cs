@@ -1,4 +1,4 @@
-﻿// Copyright (c) Microsoft Corporation. All rights reserved.
+// Copyright (c) Microsoft Corporation. All rights reserved.
 // Licensed under the MIT License.
 
 using Microsoft.Extensions.Configuration.Memory;
@@ -26,6 +26,65 @@ namespace Microsoft.Agents.Builder.Tests
     public class ChannelServiceClientFactoryTests(ITestOutputHelper output)
     {
         readonly ITestOutputHelper _outputListener = output;
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task CredentialedClients_RejectUnauthenticatedIdentities(bool includeClaims)
+        {
+            var identity = new ClaimsIdentity(includeClaims ? new[] { new Claim("aud", "unvalidated-app") } : []);
+            var connections = new Mock<IConnections>(MockBehavior.Strict);
+            var httpFactory = new Mock<IHttpClientFactory>(MockBehavior.Strict);
+            var factory = new RestChannelServiceClientFactory(new ConfigurationBuilder().Build(), httpFactory.Object, connections.Object);
+
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+                factory.CreateConnectorClientAsync(identity, "https://channel.example", null, CancellationToken.None));
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+                factory.CreateUserTokenClientAsync(identity, useAnonymous: false));
+
+            connections.VerifyNoOtherCalls();
+            httpFactory.VerifyNoOtherCalls();
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task AnonymousClients_DoNotAcquireConfiguredCredentials(bool includeClaims)
+        {
+            var identity = new ClaimsIdentity(includeClaims ? new[] { new Claim("aud", "unvalidated-app") } : []);
+            var connections = new Mock<IConnections>(MockBehavior.Strict);
+            var httpFactory = new Mock<IHttpClientFactory>();
+            httpFactory.Setup(factory => factory.CreateClient(It.IsAny<string>())).Returns(() => new HttpClient());
+            var factory = new RestChannelServiceClientFactory(new ConfigurationBuilder().Build(), httpFactory.Object, connections.Object);
+
+            using var connector = await factory.CreateConnectorClientAsync(identity, "https://channel.example", null, CancellationToken.None, useAnonymous: true);
+            using var connectorHttp = await ((IRestTransport)connector).GetHttpClientAsync();
+            using var tokens = await factory.CreateUserTokenClientAsync(identity, useAnonymous: null);
+            using var tokenHttp = await ((IRestTransport)tokens).GetHttpClientAsync();
+
+            Assert.Null(connectorHttp.DefaultRequestHeaders.Authorization);
+            Assert.Null(tokenHttp.DefaultRequestHeaders.Authorization);
+            connections.VerifyNoOtherCalls();
+        }
+
+        [Fact]
+        public async Task AgenticClient_RejectsUnauthenticatedIdentityEvenWithAnonymousOverride()
+        {
+            var connections = new Mock<IConnections>(MockBehavior.Strict);
+            var httpFactory = new Mock<IHttpClientFactory>(MockBehavior.Strict);
+            var factory = new RestChannelServiceClientFactory(new ConfigurationBuilder().Build(), httpFactory.Object, connections.Object);
+            using var context = new TurnContext(new Mock<IChannelAdapter>().Object, new Activity
+            {
+                ServiceUrl = "https://channel.example",
+                Recipient = new ChannelAccount("agent-id", role: RoleTypes.AgenticIdentity)
+            }, new ClaimsIdentity());
+
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+                factory.CreateConnectorClientAsync(context, useAnonymous: true));
+
+            connections.VerifyNoOtherCalls();
+            httpFactory.VerifyNoOtherCalls();
+        }
 
         [Fact]
         public void ConstructionThrows()
@@ -66,7 +125,7 @@ namespace Microsoft.Agents.Builder.Tests
 
             try
             {
-                IConnectorClient v = await factory.CreateConnectorClientAsync(new System.Security.Claims.ClaimsIdentity(), "http://serviceurl", "audience", CancellationToken.None);
+                IConnectorClient v = await factory.CreateConnectorClientAsync(AgentClaims.CreateIdentity("app-id"), "http://serviceurl", "audience", CancellationToken.None);
                 await v.Conversations.SendToConversationAsync(traceActivity, CancellationToken.None);
             }
             catch (Exception e)
@@ -77,7 +136,7 @@ namespace Microsoft.Agents.Builder.Tests
             try
             {
 
-                IConnectorClient v = await factory.CreateConnectorClientAsync(new System.Security.Claims.ClaimsIdentity(), "http://serviceurl", "audience", CancellationToken.None);
+                IConnectorClient v = await factory.CreateConnectorClientAsync(AgentClaims.CreateIdentity("app-id"), "http://serviceurl", "audience", CancellationToken.None);
                 await v.Conversations.SendToConversationAsync(traceActivity, CancellationToken.None);
             }
             catch (Exception e)
@@ -87,7 +146,7 @@ namespace Microsoft.Agents.Builder.Tests
 
             try
             {
-                IUserTokenClient u = await factory.CreateUserTokenClientAsync(new System.Security.Claims.ClaimsIdentity(), cancellationToken: CancellationToken.None);
+                IUserTokenClient u = await factory.CreateUserTokenClientAsync(AgentClaims.CreateIdentity("app-id"), cancellationToken: CancellationToken.None);
                 await u.GetUserTokenAsync(userId: "ABC", connectionName: "ConnNAM", channelId: "TEST", magicCode: "Im Magic", CancellationToken.None);
             }
             catch (Exception e)
@@ -147,7 +206,7 @@ namespace Microsoft.Agents.Builder.Tests
 
             try
             {
-                IConnectorClient v = await factory.CreateConnectorClientAsync(new System.Security.Claims.ClaimsIdentity(), "http://serviceurl", "audience", CancellationToken.None);
+                IConnectorClient v = await factory.CreateConnectorClientAsync(AgentClaims.CreateIdentity("app-id"), "http://serviceurl", "audience", CancellationToken.None);
                 await v.Conversations.SendToConversationAsync(traceActivity, CancellationToken.None);
             }
             catch (Exception e)
@@ -158,7 +217,7 @@ namespace Microsoft.Agents.Builder.Tests
 
             try
             {
-                IUserTokenClient u = await factory.CreateUserTokenClientAsync(new System.Security.Claims.ClaimsIdentity(), false, CancellationToken.None);
+                IUserTokenClient u = await factory.CreateUserTokenClientAsync(AgentClaims.CreateIdentity("app-id"), false, CancellationToken.None);
                 await u.GetUserTokenAsync(userId: "ABC", connectionName: "ConnNAM", channelId: "TEST", magicCode: "Im Magic", CancellationToken.None);
             }
             catch (Exception e)
@@ -201,7 +260,7 @@ namespace Microsoft.Agents.Builder.Tests
             var connector = await factory.CreateConnectorClientAsync(new System.Security.Claims.ClaimsIdentity(), "http://serviceurl", "audience", CancellationToken.None, useAnonymous: true);
             Assert.IsType<RestConnectorClient>(connector);
 
-            var tokeClient = await factory.CreateUserTokenClientAsync(new System.Security.Claims.ClaimsIdentity(), true,  CancellationToken.None);
+            var tokeClient = await factory.CreateUserTokenClientAsync(new System.Security.Claims.ClaimsIdentity(), true, CancellationToken.None);
             Assert.IsType<RestUserTokenClient>(tokeClient);
             Assert.Equal(new Uri(AuthenticationConstants.BotFrameworkOAuthUrl).ToString(), ((RestUserTokenClient)tokeClient).BaseUri.ToString());
         }
@@ -244,7 +303,7 @@ namespace Microsoft.Agents.Builder.Tests
                 botServiceAudience: AuthenticationConstants.GovBotFrameworkAudience);
 
             var connector = await factory.CreateConnectorClientAsync(
-                new ClaimsIdentity(), "http://serviceurl", null, CancellationToken.None);
+                AgentClaims.CreateIdentity("app-id"), "http://serviceurl", null, CancellationToken.None);
 
             await ((IRestTransport)connector).GetHttpClientAsync();
 
@@ -286,7 +345,7 @@ namespace Microsoft.Agents.Builder.Tests
             var factory = new RestChannelServiceClientFactory(config, httpFactory.Object, connections.Object);
 
             var connector = await factory.CreateConnectorClientAsync(
-                new ClaimsIdentity(), "http://serviceurl", null, CancellationToken.None);
+                AgentClaims.CreateIdentity("app-id"), "http://serviceurl", null, CancellationToken.None);
 
             await ((IRestTransport)connector).GetHttpClientAsync();
 

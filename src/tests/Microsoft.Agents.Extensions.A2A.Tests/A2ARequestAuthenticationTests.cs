@@ -61,10 +61,8 @@ public class A2ARequestAuthenticationTests
     }
 
     [Fact]
-    public async Task Create_WithRejectedBearer_DoesNotExposeToken()
+    public async Task Create_WithRejectedBearer_DoesNotExposeClaimsOrToken()
     {
-        // A syntactically valid JWT that the scheme rejects: claims are still read for turn identity,
-        // but the rejected token is never exposed as a credential.
         var jwt = new JwtSecurityTokenHandler().WriteToken(new JwtSecurityToken(
             claims: [new Claim(ClaimTypes.NameIdentifier, "rejected-caller")],
             expires: DateTime.UtcNow.AddMinutes(5)));
@@ -73,6 +71,7 @@ public class A2ARequestAuthenticationTests
         var authentication = A2ARequestAuthentication.Create(context.Request);
 
         Assert.False(authentication.Identity.IsAuthenticated);
+        Assert.Empty(authentication.Identity.Claims);
         Assert.Null(authentication.AccessToken);
     }
 
@@ -88,10 +87,8 @@ public class A2ARequestAuthenticationTests
     }
 
     [Fact]
-    public void Create_WithUnauthenticatedBearerRequest_DoesNotExposeToken()
+    public void Create_WithUnauthenticatedBearerRequest_DoesNotExposeClaimsOrToken()
     {
-        // No authentication configured: claims still come from the unvalidated JWT for turn identity,
-        // but the unvalidated token itself is never exposed as a credential.
         var context = new DefaultHttpContext();
         var jwt = new JwtSecurityToken(
             claims: [new Claim(ClaimTypes.NameIdentifier, "unvalidated-caller")],
@@ -101,7 +98,8 @@ public class A2ARequestAuthenticationTests
         var authentication = A2ARequestAuthentication.Create(context.Request);
 
         Assert.Null(authentication.AccessToken);
-        Assert.Equal("unvalidated-caller", authentication.Identity.FindFirst(ClaimTypes.NameIdentifier)?.Value);
+        Assert.False(authentication.Identity.IsAuthenticated);
+        Assert.Empty(authentication.Identity.Claims);
     }
 
     private static async Task<HttpContext> AuthenticateAsync(string defaultScheme, string authorizationHeader)

@@ -6,7 +6,8 @@
       "launchBrowser": false,
       "applicationUrl": "https://localhost:39793;http://localhost:39783",
       "environmentVariables": {
-        "ASPNETCORE_ENVIRONMENT": "Development"
+        "ASPNETCORE_ENVIRONMENT": "Development",
+        "AGENTSSDK_ALLOW_ANONYMOUS": "true"
       }
     }
   }
