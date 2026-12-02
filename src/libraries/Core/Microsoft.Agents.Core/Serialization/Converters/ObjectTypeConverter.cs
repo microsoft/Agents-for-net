@@ -18,7 +18,7 @@ namespace Microsoft.Agents.Core.Serialization.Converters
         {
             if (value is string s)
             {
-                if (!ProtocolJsonSerializer.UnpackObjectStrings)
+                if (!ProtocolJsonSerializer.UnpackObjectStrings || !IsJsonContainerCandidate(s))
                 {
                     writer.WriteStringValue(s);
                 }
@@ -78,16 +78,15 @@ namespace Microsoft.Agents.Core.Serialization.Converters
             // Example: If it's a string, wrap it in a custom type
             if (reader.TokenType == JsonTokenType.String)
             {
-                if (!ProtocolJsonSerializer.UnpackObjectStrings)
+                var json = reader.GetString();
+                if (!ProtocolJsonSerializer.UnpackObjectStrings || !IsJsonContainerCandidate(json))
                 {
-                    return reader.GetString();
+                    return json;
                 }
                 else
                 {
                     try
                     {
-                        var json = reader.GetString();
-
                         // Check if the underlying JSON is a reference type
                         using (var document = JsonDocument.Parse(json))
                         {
@@ -110,6 +109,24 @@ namespace Microsoft.Agents.Core.Serialization.Converters
             }
 
             return JsonSerializer.Deserialize<JsonElement>(ref reader, options);
+        }
+
+        internal static bool IsJsonContainerCandidate(string value)
+        {
+            if (value != null)
+            {
+                foreach (var character in value)
+                {
+                    if (character is ' ' or '\t' or '\r' or '\n')
+                    {
+                        continue;
+                    }
+
+                    return character is '{' or '[';
+                }
+            }
+
+            return false;
         }
 
     }
