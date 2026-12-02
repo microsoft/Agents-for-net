@@ -75,15 +75,15 @@ See `src/samples/EmptyAgent/Program.cs` for the canonical minimal example.
 - Aligns its models and public feature surface with the Teams SDK. When the Teams SDK removes a feature, MSTeams removes the corresponding feature rather than maintaining a compatibility implementation. These removals are breaking changes for MSTeams users and may occur in minor or patch releases.
 - Depends on teams.net's `Microsoft.Teams.Apps` NuGet package for Teams schema, API clients, and feature types (e.g. `Microsoft.Teams.Apps.Schema.TeamsChannelData`, `Microsoft.Teams.Apps.Clients.ApiClient`, `Microsoft.Teams.Apps.MessageExtensions.*`); it reimplements only routing on `AgentApplication`
 - Agent 365 lifecycle events are not handled by the Agents SDK or the MSTeams extension. Use the A365 Agent Extension (`Microsoft.Agents.A365.Notifications`) for these events.
-- Enable with `[TeamsExtension]` attribute on a `partial AgentApplication` subclass — source generator creates a `Teams` property of type `TeamsAgentExtension`
-- Two routing styles: **fluent builders** (`Teams.MessageExtensions.OnQuery(...)`) or **declarative attributes** (`[TeamsQueryRoute("cmdId")]`)
-- Feature areas exposed as properties on `TeamsAgentExtension` (accessed via the generated `Teams` property):
-  - `Teams.MessageExtensions` — search queries, link unfurling, anonymous link unfurling, action commands, compose previews, card button clicks, settings
-  - `Teams.TaskModules` — modal dialogs (fetch + submit), supports string or Regex key matching
-  - `Teams.Meetings` — start/end, participants join/leave
-  - `Teams.Channels` — created/deleted/renamed/restored/shared/unshared; member add/remove
-  - `Teams.Teams` — archived/unarchived/renamed/deleted/restored
-  - `Teams.FileConsent` — file upload consent accept/decline
+- Enable with `[TeamsExtension]` attribute on a `partial AgentApplication` subclass — source generator creates a `TeamsExtension` property of type `TeamsAgentExtension`, eagerly initialized and registered during application construction
+- Two routing styles: **fluent builders** (`TeamsExtension.MessageExtensions.OnQuery(...)`) or **declarative attributes** (`[TeamsQueryRoute("cmdId")]`)
+- Feature areas exposed as properties on `TeamsAgentExtension` (accessed via the generated `TeamsExtension` property):
+  - `TeamsExtension.MessageExtensions` — search queries, link unfurling, anonymous link unfurling, action commands, compose previews, card button clicks, settings
+  - `TeamsExtension.TaskModules` — modal dialogs (fetch + submit), supports string or Regex key matching
+  - `TeamsExtension.Meetings` — start/end, participants join/leave
+  - `TeamsExtension.Channels` — created/deleted/renamed/restored/shared/unshared; member add/remove
+  - `TeamsExtension.Teams` — archived/unarchived/renamed/deleted/restored
+  - `TeamsExtension.FileConsent` — file upload consent accept/decline
 - `TeamsAgentExtension` also provides Graph helpers: `GetTeamsClient()` (teams.net `Microsoft.Teams.Apps.Clients.ApiClient`), `GetGraphClient()` (user token), `GetAppGraphClient()` / `GetAppGraphClientForConnection()` (app-only)
 - App-level Teams route extension methods on `AgentApplication` (in `TeamsAppExtensions`): `OnTeamsHandoff()` (Copilot handoff), `OnTeamsFeedbackLoop()`, `OnTeamsMessageReactionsAdded()` / `OnTeamsMessageReactionsRemoved()`, plus generic `OnTeamsActivity()` / `OnTeamsMessage()` / `OnTeamsConversationUpdate()` / `OnTeamsEvent()`
 - `ITeamsTurnContext` / `TeamsTurnContext` — `SendTargetedActivityAsync()` for sending to specific recipients
