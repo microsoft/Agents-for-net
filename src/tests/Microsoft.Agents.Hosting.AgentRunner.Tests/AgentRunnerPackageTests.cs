@@ -82,7 +82,7 @@ public class AgentRunnerPackageTests
         }
     }
 
-    private static async Task<(int ExitCode, string Output)> RunAsync(
+    internal static async Task<(int ExitCode, string Output)> RunAsync(
         string command, string workingDirectory, params string[] arguments)
     {
         var startInfo = new ProcessStartInfo(command)

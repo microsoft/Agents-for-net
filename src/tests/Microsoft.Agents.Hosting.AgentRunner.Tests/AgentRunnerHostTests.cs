@@ -3,10 +3,12 @@
 
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
+using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Threading.Tasks;
 using Microsoft.Agents.Authentication;
@@ -62,6 +64,95 @@ public class AgentRunnerHostTests
         finally
         {
             Environment.SetEnvironmentVariable("AgentRunnerFixtureValue", previous);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task BuildApp_ProductionSettings_RespectEnvironmentPrecedence(bool environmentOverride)
+    {
+        using var fixture = new AgentFixtureSettings();
+        File.WriteAllText(Path.Combine(fixture.DirectoryPath, "appsettings.Production.json"), """
+            {
+              "AgentRunnerFixtureValue": "from-production",
+              "Connections": {
+                "ServiceConnection": {
+                  "Settings": { "ClientId": "33333333-3333-3333-3333-333333333333" }
+                }
+              }
+            }
+            """);
+        const string clientVariable = "Connections__ServiceConnection__Settings__ClientId";
+        var previousClient = Environment.GetEnvironmentVariable(clientVariable);
+        var previousValue = Environment.GetEnvironmentVariable("AgentRunnerFixtureValue");
+        try
+        {
+            Environment.SetEnvironmentVariable(clientVariable, environmentOverride ? ClientId : null);
+            Environment.SetEnvironmentVariable("AgentRunnerFixtureValue", environmentOverride ? "from-host" : null);
+            await using var app = AgentRunnerHost.BuildApp(new(0, fixture.AssemblyPath));
+
+            Assert.Equal(environmentOverride ? "from-host" : "from-production",
+                app.Configuration["AgentRunnerFixtureValue"]);
+            var options = app.Services.GetRequiredService<IOptionsMonitor<JwtBearerOptions>>();
+            Assert.Equal(environmentOverride ? ClientId : "33333333-3333-3333-3333-333333333333",
+                options.Get(AgentRunnerAuthentication.EntraScheme).TokenValidationParameters.ValidAudience);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(clientVariable, previousClient);
+            Environment.SetEnvironmentVariable("AgentRunnerFixtureValue", previousValue);
+        }
+    }
+
+    [Fact]
+    public async Task BuildApp_MissingBaseSettings_LoadsProductionSettings()
+    {
+        using var fixture = new AgentFixtureSettings();
+        File.Move(Path.Combine(fixture.DirectoryPath, "appsettings.json"),
+            Path.Combine(fixture.DirectoryPath, "appsettings.Production.json"));
+
+        await using var app = AgentRunnerHost.BuildApp(new(0, fixture.AssemblyPath));
+
+        Assert.Equal("from-customer", app.Configuration["AgentRunnerFixtureValue"]);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task StartAsync_ConfiguredKestrelEndpoint_UsesRunnerPortAndLoopback(bool environmentOverride)
+    {
+        using var fixture = new AgentFixtureSettings();
+        if (!environmentOverride)
+        {
+            File.WriteAllText(Path.Combine(fixture.DirectoryPath, "appsettings.Production.json"), """
+              {
+                "Kestrel": {
+                  "Endpoints": { "Http": { "Url": "http://0.0.0.0:0" } }
+                }
+              }
+              """);
+        }
+        const string variable = "Kestrel__Endpoints__Http__Url";
+        var previous = Environment.GetEnvironmentVariable(variable);
+        try
+        {
+            Environment.SetEnvironmentVariable(variable, environmentOverride ? "http://0.0.0.0:0" : null);
+            var listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+            listener.Stop();
+
+            await using var app = AgentRunnerHost.BuildApp(new(port, fixture.AssemblyPath));
+            await app.StartAsync();
+
+            var addresses = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!;
+            Assert.Equal($"http://127.0.0.1:{port}", Assert.Single(addresses.Addresses));
+            await app.StopAsync();
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(variable, previous);
         }
     }
 

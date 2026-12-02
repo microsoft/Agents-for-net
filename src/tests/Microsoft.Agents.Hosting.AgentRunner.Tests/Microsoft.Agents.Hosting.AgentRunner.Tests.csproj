@@ -4,6 +4,7 @@
     <ComponentAreaName>Tests.AgentRunner</ComponentAreaName>
     <IsPackable>false</IsPackable>
     <Nullable>enable</Nullable>
+    <GenerateProgramFile>false</GenerateProgramFile>
   </PropertyGroup>
   <Import Project="..\..\Build.Common.core.props" />
   <ItemGroup>
@@ -20,7 +21,7 @@
   </ItemGroup>
   <Target Name="CopyAgentFixture" AfterTargets="Build">
     <ItemGroup>
-      <AgentFixture Include="$(RepoRoot)\bin\$(Configuration)\AgentRunnerFixture\$(TargetFramework)\**\*" />
+      <AgentFixture Include="$(RepoRoot)\bin\$(Configuration)\AgentRunnerFixture\net8.0\**\*" />
     </ItemGroup>
     <Copy SourceFiles="@(AgentFixture)" DestinationFiles="@(AgentFixture->'$(OutDir)AgentFixture\%(RecursiveDir)%(Filename)%(Extension)')" />
   </Target>
