@@ -14,6 +14,7 @@ using Microsoft.Agents.Extensions.MSTeams.Teams;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Configuration;
 using System;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Threading;
@@ -142,7 +143,8 @@ public partial class TeamsConversationAgent(AgentApplicationOptions options, ILo
             await turnContext.SendActivityAsync(response, cancellationToken);
             return;
         }
-        if (turnContext.Activity.Attachments?.Count > 0)
+        if (turnContext.Activity.Attachments?.Any(attachment =>
+            attachment?.ContentType?.StartsWith(ContentTypes.Html, StringComparison.OrdinalIgnoreCase) != true) == true)
         {
             await ReportAttachmentsAsync(turnContext, turnState, cancellationToken);
             return;
