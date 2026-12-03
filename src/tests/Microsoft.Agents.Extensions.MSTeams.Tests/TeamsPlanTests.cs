@@ -8,6 +8,7 @@ using Microsoft.Agents.Core.Models;
 using Microsoft.Agents.Core.Serialization;
 using Microsoft.Agents.Extensions.MSTeams.Models;
 using Microsoft.Agents.Storage.Transcript;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Teams.Apps;
 using Moq;
 using System;
@@ -59,6 +60,28 @@ public partial class TeamsPlanTests
         Assert.Equal(1, wireEntity.GetProperty("steps")[0].GetProperty("version").GetInt32());
     }
 
+    [Fact]
+    public async Task ReplyChainTransport_UsesTheRegisteredApiClientWithoutConnectorServices()
+    {
+        using var environment = new PlanEnvironment();
+        environment.Context.Services.TryRemove(typeof(IConnectorClient).FullName, out _);
+        environment.Context.Services.TryRemove(typeof(IUserTokenClient).FullName, out _);
+        var plan = new TeamsPlan(environment.Context, new PlanOptions
+        {
+            ConversationId = "conversation",
+            ReplyToId = "prompt",
+            ReplyChain = new PlanReplyChain { ChatOrChannelId = "chat/id", ReplyChainId = "root/id" }
+        });
+
+        var response = await plan.CompleteAsync("Answer.");
+
+        Assert.Equal("service-message", response.Id);
+        Assert.True(plan.CompletionAcknowledged);
+        var request = Assert.Single(environment.Requests);
+        Assert.Equal("/teams/v3/conversations/chat%2Fid/replyChains/root%2Fid", request.Uri.AbsolutePath);
+        Assert.Equal("Bearer connector-token", request.Authorization);
+    }
+
     [Theory]
     [InlineData("start")]
     [InlineData("continue")]
@@ -67,7 +90,7 @@ public partial class TeamsPlanTests
     public async Task Lifecycle_PostsPromptBoundTypingAndReportsNoMessageResult(string operation)
     {
         using var environment = new PlanEnvironment(_ => Response(HttpStatusCode.Accepted, ""));
-        var plan = TeamsAgentExtension.CreatePlan(environment.Context);
+        var plan = new TeamsPlan(environment.Context);
         var notifications = new List<TeamsPlanSentEventArgs>();
         plan.Sent += (_, args) => notifications.Add(args);
 
@@ -135,12 +158,15 @@ public partial class TeamsPlanTests
                 activity => Assert.Equal("original-prompt", activity.ReplyToId));
             return responses;
         });
-        var plan = new TeamsPlan(environment.Context, new PlanOptions
+        var binding = new PlanOptions
         {
             ConversationId = "conversation",
             ReplyToId = "original-prompt",
             ReplyChain = chatThread ? new PlanReplyChain { ChatOrChannelId = "chat", ReplyChainId = "root" } : null
-        });
+        };
+        var plan = operation == "stream"
+            ? environment.Context.StreamingResponse.AttachTeamsPlan(environment.Context, binding)
+            : new TeamsPlan(environment.Context, binding);
 
         switch (operation)
         {
@@ -162,7 +188,8 @@ public partial class TeamsPlanTests
             case "stream":
                 await environment.Context.StreamingResponse.QueueInformativeUpdateAsync("Working.");
                 environment.Context.StreamingResponse.QueueTextChunk("Answer.");
-                await plan.CompleteStreamingAsync();
+                plan.RequestCompletion();
+                await environment.Context.StreamingResponse.EndStreamAsync();
                 break;
         }
 
@@ -184,7 +211,9 @@ public partial class TeamsPlanTests
     public async Task PlanDelivery_OutgoingHookCanSuppressCompletion(bool streamed)
     {
         using var environment = new PlanEnvironment();
-        var plan = new TeamsPlan(environment.Context);
+        var plan = streamed
+            ? environment.Context.StreamingResponse.AttachTeamsPlan(environment.Context)
+            : new TeamsPlan(environment.Context);
         var notifications = 0;
         plan.Sent += (_, _) => notifications++;
         environment.Context.OnSendActivities((context, activities, next) =>
@@ -196,7 +225,8 @@ public partial class TeamsPlanTests
         {
             await environment.Context.StreamingResponse.QueueInformativeUpdateAsync("Working.");
             environment.Context.StreamingResponse.QueueTextChunk("Answer.");
-            await plan.CompleteStreamingAsync();
+            plan.RequestCompletion();
+            await environment.Context.StreamingResponse.EndStreamAsync();
         }
         else
         {
@@ -219,13 +249,16 @@ public partial class TeamsPlanTests
 
         await middleware.OnTurnAsync(environment.Context, async cancellationToken =>
         {
-            var plan = new TeamsPlan(environment.Context);
+            var plan = streamed
+                ? environment.Context.StreamingResponse.AttachTeamsPlan(environment.Context)
+                : new TeamsPlan(environment.Context);
             await plan.StartAsync([NewStep()], cancellationToken);
             if (streamed)
             {
                 await environment.Context.StreamingResponse.QueueInformativeUpdateAsync("Working.", cancellationToken);
                 environment.Context.StreamingResponse.QueueTextChunk("Answer.");
-                await plan.CompleteStreamingAsync(cancellationToken);
+                plan.RequestCompletion();
+                await environment.Context.StreamingResponse.EndStreamAsync(cancellationToken);
             }
             else
             {
@@ -285,14 +318,17 @@ public partial class TeamsPlanTests
         var incoming = Incoming();
         incoming.DeliveryMode = deliveryMode;
         using var environment = new PlanEnvironment(incoming: incoming, adapter: new HostedConnectorAdapter(hosted));
-        var plan = new TeamsPlan(environment.Context);
+        var plan = streamed
+            ? environment.Context.StreamingResponse.AttachTeamsPlan(environment.Context)
+            : new TeamsPlan(environment.Context);
 
         await plan.StartAsync([NewStep()]);
         if (streamed)
         {
             await environment.Context.StreamingResponse.QueueInformativeUpdateAsync("Working.");
             environment.Context.StreamingResponse.QueueTextChunk("Answer.");
-            await plan.CompleteStreamingAsync();
+            plan.RequestCompletion();
+            await environment.Context.StreamingResponse.EndStreamAsync();
         }
         else
         {
@@ -315,7 +351,9 @@ public partial class TeamsPlanTests
     {
         var adapter = new TrackingConnectorAdapter();
         using var environment = new PlanEnvironment(adapter: adapter);
-        var plan = new TeamsTurnContext(environment.Context).CreatePlan();
+        var plan = operation == "stream"
+            ? environment.Context.StreamingResponse.AttachTeamsPlan(environment.Context)
+            : new TeamsPlan(environment.Context);
 
         switch (operation)
         {
@@ -337,7 +375,8 @@ public partial class TeamsPlanTests
             case "stream":
                 await environment.Context.StreamingResponse.QueueInformativeUpdateAsync("Working.");
                 environment.Context.StreamingResponse.QueueTextChunk("Answer.");
-                await plan.CompleteStreamingAsync();
+                plan.RequestCompletion();
+                await environment.Context.StreamingResponse.EndStreamAsync();
                 break;
         }
 
@@ -349,8 +388,8 @@ public partial class TeamsPlanTests
     {
         using var environment = new PlanEnvironment();
         var context = new TeamsTurnContext(environment.Context);
-        var first = context.CreatePlan(new PlanOptions { ConversationId = "conversation", ReplyToId = "first-prompt" });
-        var second = context.CreatePlan(new PlanOptions { ConversationId = "conversation", ReplyToId = "second-prompt" });
+        var first = new TeamsPlan(context, new PlanOptions { ConversationId = "conversation", ReplyToId = "first-prompt" });
+        var second = new TeamsPlan(context, new PlanOptions { ConversationId = "conversation", ReplyToId = "second-prompt" });
         var firstReached = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var releaseFirst = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         context.OnSendActivities(async (turn, activities, next) =>
@@ -386,7 +425,7 @@ public partial class TeamsPlanTests
         var adapter = new TrackingConnectorAdapter();
         using var environment = new PlanEnvironment(adapter: adapter);
         var context = new TeamsTurnContext(environment.Context);
-        var plan = context.CreatePlan(new PlanOptions
+        var plan = new TeamsPlan(context, new PlanOptions
         {
             ConversationId = "conversation",
             ReplyToId = "original-prompt",
@@ -418,7 +457,7 @@ public partial class TeamsPlanTests
     {
         using var environment = new PlanEnvironment();
         var context = new TeamsTurnContext(environment.Context);
-        var plan = context.CreatePlan(new PlanOptions
+        var plan = new TeamsPlan(context, new PlanOptions
         {
             ConversationId = "conversation",
             ReplyToId = "original-prompt",
@@ -437,14 +476,14 @@ public partial class TeamsPlanTests
     }
 
     [Fact]
-    public async Task PlanDelivery_ExpiredChatStreamRecoversThroughReplyChainHook()
+    public async Task PlanDelivery_ExpiredChatStreamRetainsPutWithoutPostingADuplicateReply()
     {
         var completions = 0;
         using var environment = new PlanEnvironment(request =>
             IsMessagePost(request) && ++completions == 1
                 ? StreamTimeoutResponse()
                 : Response(HttpStatusCode.OK, """{"id":"service-message"}"""));
-        var plan = new TeamsTurnContext(environment.Context).CreatePlan(new PlanOptions
+        var plan = environment.Context.StreamingResponse.AttachTeamsPlan(environment.Context, new PlanOptions
         {
             ConversationId = "conversation",
             ReplyToId = "prompt",
@@ -453,20 +492,23 @@ public partial class TeamsPlanTests
         await environment.Context.StreamingResponse.QueueInformativeUpdateAsync("Working.");
         environment.Context.StreamingResponse.QueueTextChunk("Answer.");
 
-        Assert.Equal(StreamingResponseResult.Success, await plan.CompleteStreamingAsync());
+        plan.RequestCompletion();
+        Assert.Equal(StreamingResponseResult.Success, await environment.Context.StreamingResponse.EndStreamAsync());
 
         var attempts = environment.Requests.Where(IsMessagePost).ToArray();
-        Assert.Equal(2, attempts.Length);
+        Assert.Single(attempts);
         Assert.Equal("/teams/v3/conversations/conversation/activities/prompt", attempts[0].Uri.AbsolutePath);
-        Assert.Equal("/teams/v3/conversations/chat/replyChains/root", attempts[1].Uri.AbsolutePath);
-        var recovered = ProtocolJsonSerializer.ToObject<Activity>(attempts[1].Body);
+        var update = Assert.Single(environment.Requests, request => request.Method == HttpMethod.Put);
+        Assert.Equal("/teams/v3/conversations/conversation/activities/service-message", update.Uri.AbsolutePath);
+        var recovered = ProtocolJsonSerializer.ToObject<Activity>(update.Body);
         Assert.Null(recovered.GetStreamingEntity());
         Assert.Equal("Answer.", recovered.Text);
-        Assert.Equal("complete", Assert.Single(recovered.Entities.OfType<PlanInfoEntity>()).PlanType.Value);
+        Assert.Empty(recovered.Entities.OfType<PlanInfoEntity>());
+        Assert.False(plan.CompletionAcknowledged);
     }
 
     [Fact]
-    public async Task CustomContext_DefaultFactoryUsesItsCoreActivityAndTransport()
+    public async Task CustomContext_InternalStandaloneUsesItsCoreActivityAndTransport()
     {
         using var environment = new PlanEnvironment();
         var customContext = new Mock<ITeamsTurnContext> { CallBase = true };
@@ -485,7 +527,7 @@ public partial class TeamsPlanTests
                 return environment.Context.SendActivitiesAsync(activities, token);
             });
 
-        var response = await customContext.Object.CreatePlan().CompleteAsync("Answer.");
+        var response = await new TeamsPlan(customContext.Object).CompleteAsync("Answer.");
 
         Assert.Equal("service-message", response.Id);
         var request = Assert.Single(environment.Requests);
@@ -497,22 +539,25 @@ public partial class TeamsPlanTests
     }
 
     [Fact]
-    public async Task StreamingCompletion_UsesCustomWriterFinalDeliveryContract()
+    public async Task StreamingCompletion_UsesCustomWriterLifecycleContract()
     {
         using var environment = new PlanEnvironment();
         using var cancellation = new CancellationTokenSource();
         var writer = new Mock<IStreamingResponse>();
-        writer.Setup(response => response.EndStreamAsync(
-            It.IsAny<Func<IActivity, CancellationToken, Task<ResourceResponse>>>(), It.IsAny<CancellationToken>()))
-            .Returns(async (Func<IActivity, CancellationToken, Task<ResourceResponse>> sender, CancellationToken token) =>
+        Func<StreamingResponseFinalizationContext, CancellationToken, Task> finalize = null;
+        writer.As<IStreamingResponseLifecycle>().Setup(response => response.RegisterFinalizer(
+            It.IsAny<Func<StreamingResponseFinalizationContext, CancellationToken, Task>>()))
+            .Callback((Func<StreamingResponseFinalizationContext, CancellationToken, Task> handler) => finalize = handler);
+        writer.Setup(response => response.EndStreamAsync(It.IsAny<CancellationToken>()))
+            .Returns(async (CancellationToken token) =>
             {
                 Assert.Equal(cancellation.Token, token);
-                await sender(new Activity
+                await finalize(new StreamingResponseFinalizationContext(new Activity
                 {
                     Type = ActivityTypes.Message,
                     Text = "Custom writer answer.",
                     Attachments = [new Attachment { ContentType = "text/plain", Content = "attachment" }]
-                }, token);
+                }, StreamingResponseEndReason.Completed), token);
                 return StreamingResponseResult.Success;
             });
         var customContext = new Mock<ITeamsTurnContext> { CallBase = true };
@@ -525,13 +570,14 @@ public partial class TeamsPlanTests
         coreContext.Setup(context => context.SendActivitiesAsync(It.IsAny<IActivity[]>(), It.IsAny<CancellationToken>()))
             .Returns((IActivity[] activities, CancellationToken token) =>
                 environment.Context.SendActivitiesAsync(activities, token));
-        var plan = new TeamsPlan(customContext.Object, new PlanOptions
+        var plan = writer.Object.AttachTeamsPlan(customContext.Object, new PlanOptions
         {
             ConversationId = "conversation",
             ReplyToId = "original-prompt"
         });
 
-        var result = await plan.CompleteStreamingAsync(cancellation.Token);
+        plan.RequestCompletion();
+        var result = await writer.Object.EndStreamAsync(cancellation.Token);
 
         Assert.Equal(StreamingResponseResult.Success, result);
         var final = ProtocolJsonSerializer.ToObject<Activity>(Assert.Single(environment.Requests).Body);
@@ -590,20 +636,29 @@ public partial class TeamsPlanTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Complete_PostsCoreMessagePreservingContentAndCallerActivity(bool existingCompletion)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task Complete_PostsCoreMessagePreservingContentAndCallerActivity(bool existingCompletion, bool chatThread)
     {
         using var environment = new PlanEnvironment();
-        var plan = new TeamsPlan(environment.Context);
+        var plan = new TeamsPlan(environment.Context, new PlanOptions
+        {
+            ConversationId = "conversation",
+            ReplyToId = "prompt",
+            ReplyChain = chatThread ? new PlanReplyChain { ChatOrChannelId = "chat/id", ReplyChainId = "root/id" } : null
+        });
         var message = new Activity
         {
             Type = ActivityTypes.Message,
             Text = "Answer.",
             ReplyToId = "not-the-prompt",
             Attachments = [new Attachment { ContentType = "text/plain", Content = "attachment" }],
-            Entities = [new AIEntity { UsageInfo = new SensitivityUsageInfo { Name = "Internal" } }]
+            Entities = [new AIEntity { UsageInfo = new SensitivityUsageInfo { Name = "Internal" } }],
+            ChannelData = JsonSerializer.SerializeToElement(new { feedbackLoop = new { type = "custom" } })
         };
+        message.Properties["futureProperty"] = JsonSerializer.SerializeToElement(new { retained = true });
         if (existingCompletion)
         {
             message.Entities.Add(new PlanInfoEntity { PlanType = PlanTypes.Complete });
@@ -619,13 +674,20 @@ public partial class TeamsPlanTests
         Assert.Equal(original, ProtocolJsonSerializer.ToJson(message));
         var request = Assert.Single(environment.Requests);
         Assert.Equal(HttpMethod.Post, request.Method);
-        Assert.EndsWith("/conversations/conversation/activities/prompt", request.Uri.AbsolutePath);
+        Assert.Equal(chatThread
+            ? "/teams/v3/conversations/chat%2Fid/replyChains/root%2Fid"
+            : "/teams/v3/conversations/conversation/activities/prompt", request.Uri.AbsolutePath);
+        Assert.Equal("Bearer connector-token", request.Authorization);
         using var body = JsonDocument.Parse(request.Body);
         Assert.Equal("prompt", body.RootElement.GetProperty("replyToId").GetString());
         Assert.Equal("Answer.", body.RootElement.GetProperty("text").GetString());
         Assert.Single(body.RootElement.GetProperty("attachments").EnumerateArray());
         Assert.Equal("complete", GetPlanEntity(body.RootElement).GetProperty("planType").GetString());
         Assert.Equal(2, body.RootElement.GetProperty("entities").GetArrayLength());
+        var sent = ProtocolJsonSerializer.ToObject<Activity>(request.Body);
+        Assert.Equal("Internal", Assert.Single(sent.Entities.OfType<AIEntity>()).UsageInfo.Name);
+        Assert.Equal("custom", sent.GetChannelData<JsonElement>().GetProperty("feedbackLoop").GetProperty("type").GetString());
+        Assert.True(sent.Properties["futureProperty"].GetProperty("retained").GetBoolean());
     }
 
     [Fact]
@@ -689,12 +751,12 @@ public partial class TeamsPlanTests
             """{"chat":{"id":"chat/id"},"replyChain":{"id":"root/id"}}""");
         using var original = new PlanEnvironment(incoming: incoming);
         var originalContext = new TeamsTurnContext(original.Context);
-        var plan = originalContext.CreatePlan();
+        var plan = new TeamsPlan(originalContext);
         await plan.StartAsync([NewStep()]);
         var savedBinding = ProtocolJsonSerializer.ToJson(plan.Options);
         using var resumed = new PlanEnvironment(incoming: Incoming("later-event", "full;messageid=opaque"));
         ITeamsTurnContext resumedContext = new TeamsTurnContext(resumed.Context);
-        var restored = resumedContext.CreatePlan(ProtocolJsonSerializer.ToObject<PlanOptions>(savedBinding));
+        var restored = new TeamsPlan(resumedContext, ProtocolJsonSerializer.ToObject<PlanOptions>(savedBinding));
 
         await restored.CompleteAsync("Delayed answer.");
 
@@ -725,7 +787,7 @@ public partial class TeamsPlanTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task PlanConflict_PreservesSdkErrorAndDoesNotRetry(bool chatThread)
+    public async Task PlanConflict_PreservesTransportErrorAndDoesNotRetry(bool chatThread)
     {
         var incoming = Incoming();
         if (chatThread)
@@ -737,35 +799,32 @@ public partial class TeamsPlanTests
             _ => Response(HttpStatusCode.Conflict, """{"error":{"code":"PlanConflict","message":"Already completed."}}"""),
             incoming: incoming);
 
-        var exception = await Assert.ThrowsAsync<ErrorResponseException>(() =>
-            new TeamsPlan(environment.Context).CompleteAsync("Answer."));
-
-        Assert.Equal(409, exception.StatusCode);
-        Assert.Equal("PlanConflict", exception.Body.Error.Code);
-        Assert.Equal("Already completed.", exception.Body.Error.Message);
-        Assert.Single(environment.Requests);
-    }
-
-    [Theory]
-    [InlineData("connector", -100009)]
-    [InlineData("transport", -100010)]
-    [InlineData("endpoint", -100010)]
-    public async Task ReplyChainTransport_PrerequisiteFailureHasMSTeamsDiagnostics(string missing, int expectedCode)
-    {
-        using var environment = new PlanEnvironment();
-        if (missing == "connector")
+        var plan = new TeamsPlan(environment.Context);
+        var failure = await Record.ExceptionAsync(() => plan.CompleteAsync("Answer."));
+        if (chatThread)
         {
-            environment.Context.Services.TryRemove(typeof(IConnectorClient).FullName, out _);
+            var exception = Assert.IsType<Microsoft.Teams.Core.PlanConflictException>(failure);
+            Assert.Equal(HttpStatusCode.Conflict, exception.StatusCode);
+            Assert.Equal("PlanConflict", exception.ErrorCode);
+            Assert.Equal("Already completed.", exception.ErrorMessage);
         }
         else
         {
-            var connector = new Mock<IConnectorClient>();
-            if (missing == "endpoint")
-            {
-                connector.As<IRestTransport>().SetupGet(transport => transport.Endpoint).Returns((Uri)null);
-            }
-            environment.Context.Services.Set<IConnectorClient>(connector.Object);
+            var exception = Assert.IsType<ErrorResponseException>(failure);
+            Assert.Equal(409, exception.StatusCode);
+            Assert.Equal("PlanConflict", exception.Body.Error.Code);
+            Assert.Equal("Already completed.", exception.Body.Error.Message);
         }
+        Assert.Equal(TeamsPlanTerminalReason.Conflict, plan.TerminalReason);
+        Assert.Same(failure, plan.TerminalError);
+        Assert.Single(environment.Requests);
+    }
+
+    [Fact]
+    public async Task ReplyChainTransport_MissingApiClientHasMSTeamsDiagnostics()
+    {
+        using var environment = new PlanEnvironment();
+        environment.Context.Services.TryRemove(typeof(Microsoft.Teams.Apps.Clients.ApiClient).FullName, out _);
         var plan = new TeamsPlan(environment.Context, new PlanOptions
         {
             ConversationId = "conversation",
@@ -775,15 +834,15 @@ public partial class TeamsPlanTests
 
         var error = await Assert.ThrowsAsync<InvalidOperationException>(() => plan.CompleteAsync("Answer."));
 
-        Assert.Equal(expectedCode, error.HResult);
-        Assert.Equal($"https://aka.ms/M365AgentsErrorCodes/#{expectedCode}", error.HelpLink);
+        Assert.Equal(-100009, error.HResult);
+        Assert.Equal("https://aka.ms/M365AgentsErrorCodes/#-100009", error.HelpLink);
         Assert.Empty(environment.Requests);
     }
 
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task ReplyChainTransport_HttpFailurePreservesServiceErrorAndAddsMSTeamsDiagnostics(bool malformedBody)
+    public async Task ReplyChainTransport_PropagatesRegisteredClientHttpFailuresWithoutRetry(bool malformedBody)
     {
         using var environment = new PlanEnvironment(_ => Response(HttpStatusCode.BadGateway,
             malformedBody ? "not-json" : """{"error":{"code":"UpstreamFailure","message":"Unavailable."}}"""));
@@ -794,20 +853,31 @@ public partial class TeamsPlanTests
             ReplyChain = new PlanReplyChain { ChatOrChannelId = "chat", ReplyChainId = "root" }
         });
 
-        var error = await Assert.ThrowsAsync<ErrorResponseException>(() => plan.CompleteAsync("Answer."));
+        var error = await Assert.ThrowsAsync<HttpRequestException>(() => plan.CompleteAsync("Answer."));
 
-        Assert.Equal(-100011, error.HResult);
-        Assert.Equal("https://aka.ms/M365AgentsErrorCodes/#-100011", error.HelpLink);
-        Assert.Equal(502, error.StatusCode);
-        if (malformedBody)
+        Assert.Equal(HttpStatusCode.BadGateway, error.StatusCode);
+        Assert.Single(environment.Requests);
+    }
+
+    [Fact]
+    public async Task ReplyChainTransport_ObservesNativeUserStopWithoutFurtherSends()
+    {
+        using var environment = new PlanEnvironment(_ => Response(HttpStatusCode.Conflict,
+            """{"error":{"code":"PlanConflict","message":"The plan has been stopped by the user."}}"""));
+        var plan = new TeamsPlan(environment.Context, new PlanOptions
         {
-            Assert.Null(error.Body);
-        }
-        else
-        {
-            Assert.Equal("UpstreamFailure", error.Body.Error.Code);
-            Assert.Equal("Unavailable.", error.Body.Error.Message);
-        }
+            ConversationId = "conversation",
+            ReplyToId = "prompt",
+            ReplyChain = new PlanReplyChain { ChatOrChannelId = "chat", ReplyChainId = "root" }
+        });
+
+        var error = await Assert.ThrowsAsync<Microsoft.Teams.Core.PlanConflictException>(() => plan.CompleteAsync("Answer."));
+
+        Assert.Equal(TeamsPlanTerminalReason.UserStopped, plan.TerminalReason);
+        Assert.Same(error, plan.TerminalError);
+        Assert.True(plan.CancellationToken.IsCancellationRequested);
+        Assert.False(plan.CompletionAcknowledged);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => plan.UpdateAsync([NewStep()]));
         Assert.Single(environment.Requests);
     }
 
@@ -973,7 +1043,7 @@ public partial class TeamsPlanTests
             ReplyToId = "original-prompt",
             ReplyChain = restoredChat ? new PlanReplyChain { ChatOrChannelId = "chat", ReplyChainId = "root" } : null
         };
-        var plan = new TeamsPlan(environment.Context, binding);
+        var plan = environment.Context.StreamingResponse.AttachTeamsPlan(environment.Context, binding);
         ResourceResponse notification = null;
         plan.Sent += (_, args) => notification = args.Response;
         var stream = environment.Context.StreamingResponse;
@@ -985,7 +1055,8 @@ public partial class TeamsPlanTests
         await stream.QueueInformativeUpdateAsync("Working.");
         stream.QueueTextChunk("Answer [doc1].");
 
-        var result = await plan.CompleteStreamingAsync();
+        plan.RequestCompletion();
+        var result = await stream.EndStreamAsync();
 
         Assert.Equal(StreamingResponseResult.Success, result);
         var request = Assert.Single(environment.Requests, IsMessagePost);
@@ -1006,66 +1077,70 @@ public partial class TeamsPlanTests
     }
 
     [Fact]
-    public async Task StreamingFinalTimeout_RecoversWithOneOrdinaryCompletionPostAndRetainsMetadata()
+    public async Task StreamingFinalTimeout_UpdatesTheOriginalAnswerAndRetainsMetadataWithoutCompletingThePlan()
     {
         var completionAttempts = 0;
         using var environment = new PlanEnvironment(request =>
             IsMessagePost(request) && ++completionAttempts == 1
                 ? StreamTimeoutResponse()
                 : Response(HttpStatusCode.OK, """{"id":"completed-message"}"""));
-        var plan = new TeamsPlan(environment.Context);
+        var plan = environment.Context.StreamingResponse.AttachTeamsPlan(environment.Context);
         var stream = environment.Context.StreamingResponse;
         stream.SensitivityLabel = new SensitivityUsageInfo { Name = "Internal" };
         stream.AddAttachment(new Attachment { ContentType = "text/plain", Content = "attachment" });
         await stream.QueueInformativeUpdateAsync("Working.");
         stream.QueueTextChunk("Complete answer.");
 
-        var result = await plan.CompleteStreamingAsync();
+        plan.RequestCompletion();
+        var result = await stream.EndStreamAsync();
 
         Assert.Equal(StreamingResponseResult.Success, result);
         var completions = environment.Requests.Where(IsMessagePost).ToArray();
-        Assert.Equal(2, completions.Length);
+        Assert.Single(completions);
         Assert.NotNull(ProtocolJsonSerializer.ToObject<Activity>(completions[0].Body).GetStreamingEntity());
-        var recovered = ProtocolJsonSerializer.ToObject<Activity>(completions[1].Body);
-        Assert.Null(recovered.Id);
+        var update = Assert.Single(environment.Requests, request => request.Method == HttpMethod.Put);
+        var recovered = ProtocolJsonSerializer.ToObject<Activity>(update.Body);
         Assert.Null(recovered.GetStreamingEntity());
         Assert.Equal("prompt", recovered.ReplyToId);
         Assert.Equal("Complete answer.", recovered.Text);
         Assert.Single(recovered.Attachments);
         Assert.Equal("Internal", Assert.Single(recovered.Entities.OfType<AIEntity>()).UsageInfo.Name);
-        Assert.Equal("complete", Assert.Single(recovered.Entities.OfType<PlanInfoEntity>()).PlanType.Value);
-        Assert.DoesNotContain(environment.Requests, request => request.Method == HttpMethod.Put);
+        Assert.Empty(recovered.Entities.OfType<PlanInfoEntity>());
+        Assert.False(plan.CompletionAcknowledged);
+        Assert.Equal(StreamingResponseDeliveryStatus.Acknowledged, plan.AnswerDelivery.Status);
     }
 
     [Fact]
-    public async Task EarlierStreamingTimeout_PostsCompletionRatherThanUsingFinalPutFallback()
+    public async Task EarlierStreamingTimeout_UpdatesTheAnswerWithoutPostingASeparateCompletion()
     {
         var streamSends = 0;
         using var environment = new PlanEnvironment(request =>
         {
-            using var body = JsonDocument.Parse(request.Body);
-            return body.RootElement.GetProperty("type").GetString() == "typing" && ++streamSends > 1
+            var outgoing = ProtocolJsonSerializer.ToObject<Activity>(request.Body);
+            return outgoing.Type == ActivityTypes.Typing && outgoing.GetStreamingEntity() != null && ++streamSends > 1
                 ? StreamTimeoutResponse()
                 : Response(HttpStatusCode.OK, """{"id":"service-message"}""");
         });
-        var plan = new TeamsPlan(environment.Context);
+        var plan = environment.Context.StreamingResponse.AttachTeamsPlan(environment.Context);
         var stream = environment.Context.StreamingResponse;
         await stream.QueueInformativeUpdateAsync("Working.");
         stream.QueueTextChunk("Complete answer.");
         await stream.QueueInformativeUpdateAsync("Finishing.");
 
-        var result = await plan.CompleteStreamingAsync();
+        plan.RequestCompletion();
+        var result = await stream.EndStreamAsync();
 
         Assert.Equal(StreamingResponseResult.Success, result);
-        var request = Assert.Single(environment.Requests, IsMessagePost);
+        Assert.DoesNotContain(environment.Requests, IsMessagePost);
+        var request = environment.Requests.Last(entry => entry.Method == HttpMethod.Put);
         var final = ProtocolJsonSerializer.ToObject<Activity>(request.Body);
         Assert.Equal("Complete answer.", final.Text);
         Assert.Null(final.GetStreamingEntity());
-        Assert.Equal("complete", Assert.Single(final.Entities.OfType<PlanInfoEntity>()).PlanType.Value);
-        var checkpoint = Assert.Single(environment.Requests, entry => entry.Method == HttpMethod.Put);
+        Assert.Empty(final.Entities.OfType<PlanInfoEntity>());
+        var checkpoint = environment.Requests.First(entry => entry.Method == HttpMethod.Put);
         Assert.DoesNotContain(ProtocolJsonSerializer.ToObject<Activity>(checkpoint.Body).Entities,
             entity => entity.Type == "planInfo");
-        Assert.Same(request, environment.Requests.Last());
+        Assert.False(plan.CompletionAcknowledged);
     }
 
     [Theory]
@@ -1077,11 +1152,12 @@ public partial class TeamsPlanTests
         using var environment = new PlanEnvironment(request => IsMessagePost(request)
             ? Response((HttpStatusCode)status, $$$"""{"error":{"code":"{{{errorCode}}}","message":"Rejected."}}""")
             : Response(HttpStatusCode.OK, """{"id":"service-message"}"""));
-        var plan = new TeamsPlan(environment.Context);
+        var plan = environment.Context.StreamingResponse.AttachTeamsPlan(environment.Context);
         await environment.Context.StreamingResponse.QueueInformativeUpdateAsync("Working.");
         environment.Context.StreamingResponse.QueueTextChunk("Answer.");
 
-        var failure = await Record.ExceptionAsync(() => plan.CompleteStreamingAsync());
+        plan.RequestCompletion();
+        var failure = await Record.ExceptionAsync(() => environment.Context.StreamingResponse.EndStreamAsync());
         var exception = Assert.IsType<ErrorResponseException>(status == 401
             ? Assert.IsType<OperationCanceledException>(failure).InnerException
             : failure);
@@ -1097,52 +1173,57 @@ public partial class TeamsPlanTests
         using var environment = new PlanEnvironment(request => IsMessagePost(request)
             ? throw new HttpRequestException("Connection lost after sending.")
             : Response(HttpStatusCode.OK, """{"id":"service-message"}"""));
-        var plan = new TeamsPlan(environment.Context);
+        var plan = environment.Context.StreamingResponse.AttachTeamsPlan(environment.Context);
         await environment.Context.StreamingResponse.QueueInformativeUpdateAsync("Working.");
         environment.Context.StreamingResponse.QueueTextChunk("Answer.");
 
-        await Assert.ThrowsAsync<HttpRequestException>(() => plan.CompleteStreamingAsync());
+        plan.RequestCompletion();
+        await Assert.ThrowsAsync<HttpRequestException>(() => environment.Context.StreamingResponse.EndStreamAsync());
 
         Assert.Single(environment.Requests, IsMessagePost);
     }
 
     [Fact]
-    public async Task FailedCompletionRecovery_PropagatesConflictWithoutAThirdPost()
+    public async Task FailedCompletionEdit_PropagatesConflictWithoutPostingAnotherAnswer()
     {
-        var completionAttempts = 0;
-        using var environment = new PlanEnvironment(request => !IsMessagePost(request)
-            ? Response(HttpStatusCode.OK, """{"id":"service-message"}""")
-            : ++completionAttempts == 1
-                ? StreamTimeoutResponse()
-                : Response(HttpStatusCode.Conflict, """{"error":{"code":"PlanConflict","message":"Already completed."}}"""));
-        var plan = new TeamsPlan(environment.Context);
+        using var environment = new PlanEnvironment(request => request.Method == HttpMethod.Put
+            ? Response(HttpStatusCode.Conflict, """{"error":{"code":"PlanConflict","message":"Already completed."}}""")
+            : IsMessagePost(request) ? StreamTimeoutResponse() : Response(HttpStatusCode.OK, """{"id":"service-message"}"""));
+        var plan = environment.Context.StreamingResponse.AttachTeamsPlan(environment.Context);
         await environment.Context.StreamingResponse.QueueInformativeUpdateAsync("Working.");
         environment.Context.StreamingResponse.QueueTextChunk("Answer.");
 
-        var exception = await Assert.ThrowsAsync<ErrorResponseException>(() => plan.CompleteStreamingAsync());
+        plan.RequestCompletion();
+        var exception = await Assert.ThrowsAsync<ErrorResponseException>(() => environment.Context.StreamingResponse.EndStreamAsync());
 
         Assert.Equal("PlanConflict", exception.Body.Error.Code);
-        Assert.Equal(2, environment.Requests.Count(IsMessagePost));
+        Assert.Single(environment.Requests, IsMessagePost);
+        Assert.Equal(StreamingResponseDeliveryStatus.Rejected, plan.AnswerDelivery.Status);
     }
 
     [Fact]
     public async Task RepeatedStreamingCompletion_DoesNotPostAgain()
     {
         using var environment = new PlanEnvironment();
-        var plan = new TeamsPlan(environment.Context);
+        var plan = environment.Context.StreamingResponse.AttachTeamsPlan(environment.Context);
         await environment.Context.StreamingResponse.QueueInformativeUpdateAsync("Working.");
         environment.Context.StreamingResponse.QueueTextChunk("Answer.");
 
-        Assert.Equal(StreamingResponseResult.Success, await plan.CompleteStreamingAsync());
-        Assert.Equal(StreamingResponseResult.AlreadyEnded, await plan.CompleteStreamingAsync());
+        plan.RequestCompletion();
+        Assert.Equal(StreamingResponseResult.Success, await environment.Context.StreamingResponse.EndStreamAsync());
+        Assert.Equal(StreamingResponseResult.AlreadyEnded, await environment.Context.StreamingResponse.EndStreamAsync());
 
         Assert.Single(environment.Requests, IsMessagePost);
     }
 
     private static bool IsMessagePost(RecordedRequest request)
     {
+        if (request.Method != HttpMethod.Post)
+        {
+            return false;
+        }
         using var body = JsonDocument.Parse(request.Body);
-        return request.Method == HttpMethod.Post && body.RootElement.GetProperty("type").GetString() == "message";
+        return body.RootElement.GetProperty("type").GetString() == "message";
     }
 
     private static HttpResponseMessage StreamTimeoutResponse() => Response(HttpStatusCode.BadRequest,
@@ -1208,6 +1289,8 @@ public partial class TeamsPlanTests
             Context.Services.Set<IConnectorClient>(connector);
             Context.Services.Set<IUserTokenClient>(new RestUserTokenClient(
                 "agent", new Uri("https://token.example/"), factory, null));
+            // Registration only constructs lazy clients; no transport/token I/O occurs here.
+            Context.SetTeamsApiClient(NullLoggerFactory.Instance).GetAwaiter().GetResult();
             Context.StreamingResponse.InitialDelay = 1;
             Context.StreamingResponse.Interval = 1;
             Context.StreamingResponse.EndStreamTimeout = 5000;
@@ -1268,7 +1351,7 @@ public partial class TeamsPlanTests
             var recorded = new RecordedRequest(
                 request.Method,
                 request.RequestUri,
-                await request.Content.ReadAsStringAsync(cancellationToken),
+                request.Content == null ? string.Empty : await request.Content.ReadAsStringAsync(cancellationToken),
                 request.Headers.Authorization?.ToString());
             Requests.Enqueue(recorded);
             return respond(recorded);

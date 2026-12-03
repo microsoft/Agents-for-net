@@ -2,7 +2,6 @@
 // Licensed under the MIT License.
 
 using Microsoft.Agents.Core.Models;
-using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
@@ -149,33 +148,17 @@ namespace Microsoft.Agents.Builder
         /// Since the messages are sent on an interval, this call blocks while draining queued updates,
         /// up to <see cref="Microsoft.Agents.Builder.IStreamingResponse.EndStreamTimeout"/>,
         /// before attempting the final message. This wait is not the receiving channel's stream lifetime.
+        /// A writer implementing <see cref="Microsoft.Agents.Builder.IStreamingResponseLifecycle"/>
+        /// also honors the finalizer attached to the current sequence, even without streamed text.
+        /// A successful writer result is not proof of an attached feature's business completion:
+        /// the feature owns that policy and any separate acknowledgement.
         /// </remarks>
+        /// <param name="cancellationToken">Cancels final delivery; an attached policy may still perform non-success cleanup.</param>
         /// <returns>
         /// A Task representing the async operation. The result indicates the outcome of ending the stream,
         /// such as Success, AlreadyEnded, Timeout, or Error.
         /// </returns>
         Task<StreamingResponseResult> EndStreamAsync(CancellationToken cancellationToken = default);
-
-        /// <summary>
-        /// Ends the stream using a custom sender for its fully composed final activity.
-        /// </summary>
-        /// <remarks>
-        /// The sender receives the final text, attachments, citations, labels, feedback, and applicable
-        /// streaming identifiers. It owns final delivery and recovery; exceptions propagate to the
-        /// ending caller. Intermediate sends and timeout checkpoints retain their normal behavior.
-        /// The sender is not invoked when no final activity is produced or the stream has already ended,
-        /// and it is not retained for subsequent streams.
-        /// Queue draining is bounded by <see cref="Microsoft.Agents.Builder.IStreamingResponse.EndStreamTimeout"/>.
-        /// Use <see cref="Microsoft.Agents.Builder.IStreamingResponse.EndStreamAsync(System.Threading.CancellationToken)"/>
-        /// for the default delivery and recovery behavior.
-        /// </remarks>
-        /// <param name="finalActivitySender">The asynchronous final-activity sender.</param>
-        /// <param name="cancellationToken">The cancellation token for final delivery.</param>
-        /// <returns>The result of ending the stream.</returns>
-        /// <exception cref="System.ArgumentNullException">The final-activity sender is null.</exception>
-        Task<StreamingResponseResult> EndStreamAsync(
-            Func<IActivity, CancellationToken, Task<ResourceResponse>> finalActivitySender,
-            CancellationToken cancellationToken = default);
 
         bool IsStreamStarted();
 
@@ -196,9 +179,10 @@ namespace Microsoft.Agents.Builder
 
         /// <summary>
         /// Reset an already used stream.  If the stream is still running, this will wait for completion.
+        /// Attached lifecycle policies run before the fresh sequence is prepared, and their registrations are cleared.
         /// </summary>
-        /// <param name="cancellationToken"></param>
-        /// <returns></returns>
+        /// <param name="cancellationToken">Cancels ending the current sequence before a fresh sequence is prepared.</param>
+        /// <returns>A task representing ending/reinitialization; the writer object is reused, not replaced.</returns>
         Task ResetAsync(CancellationToken cancellationToken = default);
 
         /// <summary>

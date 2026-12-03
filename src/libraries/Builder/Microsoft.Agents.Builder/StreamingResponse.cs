@@ -36,7 +36,7 @@ namespace Microsoft.Agents.Builder
     /// Teams defaults to 1000ms per intermediate message, and WebChat 500ms.  Reducing the Interval could result
     /// in message delivery failures.
     /// </remarks>
-    internal class StreamingResponse : IStreamingResponse
+    internal partial class StreamingResponse : IStreamingResponse
     {
         public static readonly int DefaultEndStreamTimeout = (int)TimeSpan.FromMinutes(2).TotalMilliseconds;
 
@@ -51,7 +51,7 @@ namespace Microsoft.Agents.Builder
         private bool _ended = false;
         private Timer _timer;
         private Timer _processingTimer;
-        private object _streamLifetime = new();
+        private ResponseSequence _streamLifetime = new();
         private bool _messageUpdated = false;
         private bool _isTeamsChannel;
         private bool _canceled;
@@ -71,7 +71,23 @@ namespace Microsoft.Agents.Builder
         /// <summary>
         /// Set IActivity that will be (optionally) used for the final streaming message.
         /// </summary>
-        public IActivity FinalMessage { get; set; }
+        public IActivity FinalMessage
+        {
+            get => _finalMessage;
+            set
+            {
+                lock (this)
+                {
+                    if (_streamLifetime.Discarding)
+                    {
+                        throw new InvalidOperationException("The response sequence is being discarded.");
+                    }
+                    _finalMessage = value;
+                    _streamLifetime.HasAnswerContent |= value != null;
+                }
+            }
+        }
+        private IActivity _finalMessage;
 
         /// <summary>
         /// Gets the stream ID of the current response.
@@ -202,8 +218,16 @@ namespace Microsoft.Agents.Builder
         public void AddAttachment(Attachment attachment)
         {
             AssertionHelpers.ThrowIfNull(attachment, nameof(attachment));
-            Attachments ??= [];
-            Attachments.Add(attachment);
+            lock (this)
+            {
+                if (_streamLifetime.Discarding)
+                {
+                    throw new InvalidOperationException("The response sequence is being discarded.");
+                }
+                _streamLifetime.HasAnswerContent = true;
+                Attachments ??= [];
+                Attachments.Add(attachment);
+            }
         }
 
         /// <inheritdoc/>
@@ -272,8 +296,10 @@ namespace Microsoft.Agents.Builder
         private async Task QueueInformativeUpdateAsync(string text, Timer timer, CancellationToken cancellationToken)
         {
             Func<IActivity> queueFunc;
+            ResponseSequence sequence;
             lock (this)
             {
+                sequence = _streamLifetime;
                 if (timer != null && !ReferenceEquals(timer, _timer))
                 {
                     return;
@@ -316,7 +342,13 @@ namespace Microsoft.Agents.Builder
 
             // if we got this far, the stream has been started so just send directly and start.
             await SendActivityAsync(queueFunc(), cancellationToken).ConfigureAwait(false);
-            StartStream();
+            lock (this)
+            {
+                if (ReferenceEquals(sequence, _streamLifetime) && !sequence.Discarding)
+                {
+                    StartStream();
+                }
+            }
         }
 
         /// <inheritdoc/>
@@ -338,6 +370,7 @@ namespace Microsoft.Agents.Builder
                 }
 
                 // buffer all chunks
+                _streamLifetime.HasAnswerContent = true;
                 Message += text;
 
                 // If there are citations, modify the content so that the sources are numbers instead of [doc1], [doc2], etc.
@@ -353,24 +386,22 @@ namespace Microsoft.Agents.Builder
 
         /// <inheritdoc/>
         public Task<StreamingResponseResult> EndStreamAsync(CancellationToken cancellationToken = default)
-            => EndStreamCoreAsync(null, cancellationToken);
+            => EndSequenceAsync(cancellationToken);
 
-        /// <inheritdoc/>
-        public Task<StreamingResponseResult> EndStreamAsync(
-            Func<IActivity, CancellationToken, Task<ResourceResponse>> finalActivitySender,
-            CancellationToken cancellationToken = default)
+        private async Task<StreamingResponseResult> EndStreamCoreAsync(CancellationToken cancellationToken)
         {
-            AssertionHelpers.ThrowIfNull(finalActivitySender, nameof(finalActivitySender));
-            return EndStreamCoreAsync(finalActivitySender, cancellationToken);
-        }
+            ResponseSequence sequence;
+            lock (this)
+            {
+                sequence = _streamLifetime;
+            }
+            if (sequence.Finalizer != null)
+            {
+                return await EndWithFinalizerAsync(sequence, cancellationToken).ConfigureAwait(false);
+            }
 
-        private async Task<StreamingResponseResult> EndStreamCoreAsync(
-            Func<IActivity, CancellationToken, Task<ResourceResponse>> finalActivitySender,
-            CancellationToken cancellationToken)
-        {
             if (!IsStreamingChannel)
             {
-                object streamLifetime;
                 lock (this)
                 {
                     if (_ended)
@@ -379,18 +410,11 @@ namespace Microsoft.Agents.Builder
                     }
 
                     _ended = true;
-                    streamLifetime = _streamLifetime;
                 }
 
                 // Timer isn't running for non-streaming channels.  Just send the Message buffer as a message.
                 if (UpdatesSent() > 0 || FinalMessage != null || !string.IsNullOrWhiteSpace(Message))
                 {
-                    if (finalActivitySender != null)
-                    {
-                        return await DeliverFinalActivityAsync(
-                            CreateFinalMessage(), finalActivitySender, streamLifetime,
-                            StreamingResponseResult.Success, cancellationToken).ConfigureAwait(false);
-                    }
                     if (_streamTimedOut)
                     {
                         await UpdateActivityAsync(CreateFinalMessage(), cancellationToken).ConfigureAwait(false);
@@ -459,11 +483,6 @@ namespace Microsoft.Agents.Builder
 
                 if (finalActivity != null)
                 {
-                    if (finalActivitySender != null)
-                    {
-                        return await DeliverFinalActivityAsync(
-                            finalActivity, finalActivitySender, streamLifetime, result, cancellationToken).ConfigureAwait(false);
-                    }
                     if (_streamTimedOut)
                     {
                         await UpdateActivityAsync(finalActivity, cancellationToken).ConfigureAwait(false);
@@ -482,32 +501,6 @@ namespace Microsoft.Agents.Builder
             }
         }
 
-        private async Task<StreamingResponseResult> DeliverFinalActivityAsync(
-            IActivity activity,
-            Func<IActivity, CancellationToken, Task<ResourceResponse>> sender,
-            object streamLifetime,
-            StreamingResponseResult result,
-            CancellationToken cancellationToken)
-        {
-            lock (this)
-            {
-                if (!ReferenceEquals(streamLifetime, _streamLifetime))
-                {
-                    return StreamingResponseResult.AlreadyEnded;
-                }
-
-                if (!string.IsNullOrEmpty(StreamId) && activity.GetStreamingEntity() is StreamInfo streamInfo)
-                {
-                    activity.Id = StreamId;
-                    streamInfo.StreamId = StreamId;
-                }
-            }
-
-            cancellationToken.ThrowIfCancellationRequested();
-            await sender(activity, cancellationToken).ConfigureAwait(false);
-            return result;
-        }
-
         /// <inheritdoc/>
         public async Task<bool> SendStreamTimedOutNotification(string message, CancellationToken cancellationToken = default)
         {
@@ -523,6 +516,7 @@ namespace Microsoft.Agents.Builder
 
         private IActivity CreateFinalMessage()
         {
+            _streamLifetime.HasAnswerContent = true;
             var activity = FinalMessage ?? new Activity();
 
             activity.Type = ActivityTypes.Message;
@@ -698,32 +692,18 @@ namespace Microsoft.Agents.Builder
         /// <Inheritdoc/>
         public async Task ResetAsync(CancellationToken cancellationToken = default)
         {
-            if (IsStreamStarted())
+            if (IsStreamStarted() || HasPendingFinalization)
             {
                 await EndStreamAsync(cancellationToken).ConfigureAwait(false);
             }
 
             lock (this)
             {
-                StopStream();
-                _streamLifetime = new object();
-                _ended = false;
-                _queue.Clear();
-                FinalMessage = null;
-                _nextSequence = 1;
-                StreamId = null;
-                _canceled = false;
-                _userCanceled = false;
-                Message = "";
-                Citations = [];
-                Attachments = [];
-                SensitivityLabel = null;
-                EnableGeneratedByAILabel = false;
-                _streamTimedOut = false;
-                _lastInformationalMessageSent = string.Empty;
-                _streamStartTime = null;
-                _streamElapsedTime = TimeSpan.Zero;
-                _lastPassTime = null;
+                if (_streamLifetime.Discarding)
+                {
+                    throw new InvalidOperationException("The response sequence is being discarded.");
+                }
+                ResetSequence();
             }
         }
 
@@ -1035,21 +1015,31 @@ namespace Microsoft.Agents.Builder
         private Task SendActivityAsync(IActivity activity, Timer timer, CancellationToken cancellationToken)
             => SendActivityAsync(activity, timer, null, cancellationToken);
 
+        // Ordinary intermediate sends belong to an active timer. Deliberate final/timeout sequences
+        // may outlive that timer, but must still belong to their original response lifetime.
         private bool IsCurrentSend(Timer timer, object streamLifetime) =>
-            streamLifetime != null
+            !_streamLifetime.Discarding && (streamLifetime != null
                 ? ReferenceEquals(streamLifetime, _streamLifetime)
-                : timer == null || ReferenceEquals(timer, _timer);
+                : timer == null || ReferenceEquals(timer, _timer));
 
         private async Task SendActivityAsync(
             IActivity activity, Timer timer, object streamLifetime, CancellationToken cancellationToken)
         {
             if (activity != null)
             {
+                ResponseSequence sequence;
                 lock (this)
                 {
                     if (!IsCurrentSend(timer, streamLifetime))
                     {
                         return;
+                    }
+                    sequence = _streamLifetime;
+                    if (timer == null)
+                    {
+                        // Capture direct-send ownership across awaits. Do not promote normal timer
+                        // sends to a lifetime-only check: late failures after Stop must stay fenced.
+                        streamLifetime ??= sequence;
                     }
                     _streamStartTime ??= DateTime.UtcNow;
 
@@ -1062,7 +1052,7 @@ namespace Microsoft.Agents.Builder
 
                 try
                 {
-                    var response = await _context.SendActivityAsync(activity, cancellationToken).ConfigureAwait(false);
+                    var response = await SendTrackedActivityAsync(activity, sequence, cancellationToken).ConfigureAwait(false);
                     lock (this)
                     {
                         if (!IsCurrentSend(timer, streamLifetime))
@@ -1071,7 +1061,7 @@ namespace Microsoft.Agents.Builder
                         }
                         if (string.IsNullOrEmpty(StreamId))
                         {
-                            StreamId = response.Id;
+                            StreamId = response?.Id;
                         }
                         // A callback rearms its timer only after clearing its in-flight guard.
                         if (timer == null && _timer != null && !ReferenceEquals(_timer, _processingTimer))
@@ -1150,6 +1140,10 @@ namespace Microsoft.Agents.Builder
                         }
                         _streamTimedOut |= streamTimedOut;
                         _userCanceled |= userCanceled;
+                        if (CanceledStream)
+                        {
+                            sequence.Failure ??= ex;
+                        }
                         if (disableStreaming)
                         {
                             IsStreamingChannel = false;
@@ -1207,6 +1201,11 @@ namespace Microsoft.Agents.Builder
         {
             if (activity != null)
             {
+                var sequence = _streamLifetime;
+                if (!BeginOperation(sequence))
+                {
+                    return null;
+                }
                 try
                 {
                     var response = await _context.UpdateActivityAsync(activity, cancellationToken).ConfigureAwait(false);
@@ -1230,7 +1229,10 @@ namespace Microsoft.Agents.Builder
                             ex.Message);
                         System.Diagnostics.Trace.WriteLine($"Exception during StreamingResponse UpdateActivity: {ex.Message}");
                     }
-
+                }
+                finally
+                {
+                    EndOperation(sequence);
                 }
             }
             return null;

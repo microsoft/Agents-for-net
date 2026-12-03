@@ -61,6 +61,33 @@ namespace Microsoft.Agents.Extensions.MSTeams.Properties {
         }
 
         /// <summary>
+        ///   Looks up a localized string similar to The Plan is terminal and cannot send further Plan activities..
+        /// </summary>
+        internal static string PlanAlreadyTerminal {
+            get {
+                return ResourceManager.GetString("PlanAlreadyTerminal", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Plan reply-chain delivery requires the turn&apos;s registered Microsoft Teams ApiClient..
+        /// </summary>
+        internal static string PlanApiClientMissing {
+            get {
+                return ResourceManager.GetString("PlanApiClientMissing", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to For an attached Plan, request completion and end the streaming response normally..
+        /// </summary>
+        internal static string PlanAttachedCompletionRequired {
+            get {
+                return ResourceManager.GetString("PlanAttachedCompletionRequired", resourceCulture);
+            }
+        }
+
+        /// <summary>
         ///   Looks up a localized string similar to A Plan completion must be a message activity..
         /// </summary>
         internal static string PlanCompletionMustBeMessage {
@@ -75,15 +102,6 @@ namespace Microsoft.Agents.Extensions.MSTeams.Properties {
         internal static string PlanCompletionOperationInvalid {
             get {
                 return ResourceManager.GetString("PlanCompletionOperationInvalid", resourceCulture);
-            }
-        }
-
-        /// <summary>
-        ///   Looks up a localized string similar to Plan reply-chain delivery requires the current turn&apos;s Core IConnectorClient..
-        /// </summary>
-        internal static string PlanConnectorClientMissing {
-            get {
-                return ResourceManager.GetString("PlanConnectorClientMissing", resourceCulture);
             }
         }
 
@@ -115,20 +133,11 @@ namespace Microsoft.Agents.Extensions.MSTeams.Properties {
         }
 
         /// <summary>
-        ///   Looks up a localized string similar to Plan reply-chain delivery failed with HTTP {0} ({1})..
+        ///   Looks up a localized string similar to Attach the Plan to a response sequence before requesting completion or continuation..
         /// </summary>
-        internal static string PlanReplyChainRequestFailed {
+        internal static string PlanMustBeAttached {
             get {
-                return ResourceManager.GetString("PlanReplyChainRequestFailed", resourceCulture);
-            }
-        }
-
-        /// <summary>
-        ///   Looks up a localized string similar to Plan reply-chain delivery requires the turn&apos;s service-scoped IRestTransport..
-        /// </summary>
-        internal static string PlanReplyChainTransportRequired {
-            get {
-                return ResourceManager.GetString("PlanReplyChainTransportRequired", resourceCulture);
+                return ResourceManager.GetString("PlanMustBeAttached", resourceCulture);
             }
         }
 
@@ -156,6 +165,24 @@ namespace Microsoft.Agents.Extensions.MSTeams.Properties {
         internal static string PlanTargetedPromptNotSupported {
             get {
                 return ResourceManager.GetString("PlanTargetedPromptNotSupported", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Attach the Plan to the streaming response exposed by the supplied turn context..
+        /// </summary>
+        internal static string PlanWriterContextMismatch {
+            get {
+                return ResourceManager.GetString("PlanWriterContextMismatch", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Attaching a Teams Plan requires a writer that supports IStreamingResponseLifecycle..
+        /// </summary>
+        internal static string PlanWriterLifecycleRequired {
+            get {
+                return ResourceManager.GetString("PlanWriterLifecycleRequired", resourceCulture);
             }
         }
 

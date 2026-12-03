@@ -45,10 +45,13 @@ namespace Microsoft.Agents.Extensions.MSTeams.Errors
         internal static readonly AgentErrorDefinition PlanCompletionMustBeMessage = new AgentErrorDefinition(-100006, Properties.Resources.PlanCompletionMustBeMessage, "https://aka.ms/M365AgentsErrorCodes/#-100006");
         internal static readonly AgentErrorDefinition PlanTargetedCompletionNotSupported = new AgentErrorDefinition(-100007, Properties.Resources.PlanTargetedCompletionNotSupported, "https://aka.ms/M365AgentsErrorCodes/#-100007");
         internal static readonly AgentErrorDefinition PlanCompletionOperationInvalid = new AgentErrorDefinition(-100008, Properties.Resources.PlanCompletionOperationInvalid, "https://aka.ms/M365AgentsErrorCodes/#-100008");
-        internal static readonly AgentErrorDefinition PlanConnectorClientMissing = new AgentErrorDefinition(-100009, Properties.Resources.PlanConnectorClientMissing, "https://aka.ms/M365AgentsErrorCodes/#-100009");
-        internal static readonly AgentErrorDefinition PlanReplyChainTransportRequired = new AgentErrorDefinition(-100010, Properties.Resources.PlanReplyChainTransportRequired, "https://aka.ms/M365AgentsErrorCodes/#-100010");
-        internal static readonly AgentErrorDefinition PlanReplyChainRequestFailed = new AgentErrorDefinition(-100011, Properties.Resources.PlanReplyChainRequestFailed, "https://aka.ms/M365AgentsErrorCodes/#-100011");
+        internal static readonly AgentErrorDefinition PlanApiClientMissing = new AgentErrorDefinition(-100009, Properties.Resources.PlanApiClientMissing, "https://aka.ms/M365AgentsErrorCodes/#-100009");
         internal static readonly AgentErrorDefinition PlanInvalidLifecycleOperation = new AgentErrorDefinition(-100012, Properties.Resources.PlanInvalidLifecycleOperation, "https://aka.ms/M365AgentsErrorCodes/#-100012");
+        internal static readonly AgentErrorDefinition PlanWriterLifecycleRequired = new AgentErrorDefinition(-100013, Properties.Resources.PlanWriterLifecycleRequired, "https://aka.ms/M365AgentsErrorCodes/#-100013");
+        internal static readonly AgentErrorDefinition PlanWriterContextMismatch = new AgentErrorDefinition(-100014, Properties.Resources.PlanWriterContextMismatch, "https://aka.ms/M365AgentsErrorCodes/#-100014");
+        internal static readonly AgentErrorDefinition PlanMustBeAttached = new AgentErrorDefinition(-100015, Properties.Resources.PlanMustBeAttached, "https://aka.ms/M365AgentsErrorCodes/#-100015");
+        internal static readonly AgentErrorDefinition PlanAlreadyTerminal = new AgentErrorDefinition(-100016, Properties.Resources.PlanAlreadyTerminal, "https://aka.ms/M365AgentsErrorCodes/#-100016");
+        internal static readonly AgentErrorDefinition PlanAttachedCompletionRequired = new AgentErrorDefinition(-100017, Properties.Resources.PlanAttachedCompletionRequired, "https://aka.ms/M365AgentsErrorCodes/#-100017");
 
         internal static ArgumentException CreateArgumentException(AgentErrorDefinition error, string parameterName)
         {

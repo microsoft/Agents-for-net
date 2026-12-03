@@ -30,15 +30,13 @@ namespace Microsoft.Agents.SampleTest;
 public class TeamsPlansAgentTests
 {
     [Theory]
-    [InlineData("complete", "complete")]
-    [InlineData("complete-stream", "complete")]
-    [InlineData("stop", "stop")]
-    [InlineData("error", "error")]
-    public async Task Commands_ReportVersionedProgressAndCorrectTerminalOperation(string command, string terminal)
+    [InlineData("hello")]
+    [InlineData("stop")]
+    public async Task Messages_StreamOneAnswerAndCompleteTheAttachedPlan(string text)
     {
         await using var host = CreateHost();
         var replies = new List<IActivity>();
-        var input = new Activity { Type = ActivityTypes.Message, Text = command };
+        var input = new Activity { Type = ActivityTypes.Message, Text = text };
         await host.CreateTestFlow()
             .Send(input)
             .AssertReplySatisfies(reply =>
@@ -67,71 +65,35 @@ public class TeamsPlansAgentTests
 
         Assert.All(replies, reply => Assert.Equal(input.Id, reply.ReplyToId));
         var operations = replies.SelectMany(reply => reply.Entities ?? []).OfType<PlanInfoEntity>().ToArray();
-        Assert.Equal(terminal, operations.Last().PlanType.Value);
+        Assert.Equal(new[] { "start", "continue", "continue", "complete" },
+            operations.Select(operation => operation.PlanType.Value));
+        Assert.Collection(operations[1].Steps,
+            step =>
+            {
+                Assert.Equal("prepare", step.Id);
+                Assert.Equal(2, step.Version);
+                Assert.Equal("completed", step.Status.Value);
+            },
+            step =>
+            {
+                Assert.Equal("response", step.Id);
+                Assert.Equal(2, step.Version);
+                Assert.Equal("active", step.Status.Value);
+            });
+        var delivered = Assert.Single(operations[2].Steps);
+        Assert.Equal("response", delivered.Id);
+        Assert.Equal(3, delivered.Version);
+        Assert.Equal("completed", delivered.Status.Value);
+
+        var final = Assert.Single(replies, reply => reply.Type == ActivityTypes.Message);
+        Assert.Equal("This is a streamed demonstration answer. The attached Plan reports progress while StreamingResponse delivers the answer.", final.Text);
+        Assert.Equal("complete", Assert.Single(final.Entities.OfType<PlanInfoEntity>()).PlanType.Value);
+        Assert.Equal(StreamTypes.Final, final.GetStreamingEntity().StreamType);
+        Assert.False(string.IsNullOrEmpty(final.GetStreamingEntity().StreamId));
+        Assert.Contains(replies, reply => reply.GetStreamingEntity()?.StreamType == StreamTypes.Streaming);
+        Assert.DoesNotContain(replies, reply => reply.GetStreamingEntity()?.StreamType == StreamTypes.Informative);
         Assert.DoesNotContain(replies.SelectMany(reply => reply.Entities ?? []).OfType<AIEntity>(),
             entity => entity.AdditionalType?.Contains("AIGeneratedContent") == true);
-
-        if (terminal == "complete")
-        {
-            Assert.Equal(new[] { "start", "continue", "continue", "continue", "complete" },
-                operations.Select(operation => operation.PlanType.Value));
-            var blocked = Assert.Single(operations[1].Steps);
-            Assert.Equal("prepare", blocked.Id);
-            Assert.Equal(2, blocked.Version);
-            Assert.Equal("blocked", blocked.Status.Value);
-            var prepared = operations[2].Steps.Single(step => step.Id == "prepare");
-            Assert.Equal(3, prepared.Version);
-            Assert.Equal("completed", prepared.Status.Value);
-            var source = Assert.Single(prepared.Sources);
-            Assert.Equal("https://learn.microsoft.com/microsoft-365/agents-sdk/", source.Url.AbsoluteUri);
-            Assert.Equal("Text", source.Icon.Value);
-            var delivered = Assert.Single(operations[3].Steps);
-            Assert.Equal("response", delivered.Id);
-            Assert.Equal(3, delivered.Version);
-            Assert.Equal("completed", delivered.Status.Value);
-
-            var final = Assert.Single(replies, reply => reply.Type == ActivityTypes.Message);
-            Assert.Equal("This is a fixed demonstration response. The application reported each step explicitly, and this message completes the Plan.", final.Text);
-            Assert.Equal("complete", Assert.Single(final.Entities.OfType<PlanInfoEntity>()).PlanType.Value);
-            if (command == "complete-stream")
-            {
-                Assert.Equal(StreamTypes.Final, final.GetStreamingEntity().StreamType);
-                Assert.False(string.IsNullOrEmpty(final.GetStreamingEntity().StreamId));
-                Assert.Contains(replies, reply => reply.GetStreamingEntity()?.StreamType == StreamTypes.Streaming);
-            }
-            else
-            {
-                Assert.Null(final.GetStreamingEntity());
-            }
-        }
-        else
-        {
-            Assert.DoesNotContain(replies, reply => reply.Type == ActivityTypes.Message);
-            Assert.Equal(terminal == "stop" ? new[] { "start", "stop" } : ["start", "continue", "error"],
-                operations.Select(operation => operation.PlanType.Value));
-            if (terminal == "error")
-            {
-                var failed = Assert.Single(operations[1].Steps);
-                Assert.Equal(2, failed.Version);
-                Assert.Equal("error", failed.Status.Value);
-            }
-        }
-        Assert.Empty(host.Adapter.ActiveQueue);
-    }
-
-    [Fact]
-    public async Task Help_DoesNotStartAPlan()
-    {
-        await using var host = CreateHost();
-        await host.CreateTestFlow().Send("help")
-            .AssertReplySatisfies(reply =>
-            {
-                Assert.Contains("complete-stream", reply.Text);
-                Assert.DoesNotContain(reply.Entities ?? [], entity => entity is PlanInfoEntity);
-                return Task.CompletedTask;
-            })
-            .StartTestAsync();
-
         Assert.Empty(host.Adapter.ActiveQueue);
     }
 
@@ -140,7 +102,7 @@ public class TeamsPlansAgentTests
     {
         await using var host = CreateHost();
         host.Adapter.Conversation.Agent.Properties["isTargeted"] = JsonSerializer.SerializeToElement(true);
-        await host.CreateTestFlow().Send("complete")
+        await host.CreateTestFlow().Send("hello")
             .AssertReplySatisfies(reply =>
             {
                 Assert.True(reply.IsTargetedActivity());
@@ -205,7 +167,7 @@ public class TeamsPlansAgentTests
         {
             var body = await request.Content.ReadAsStringAsync(cancellationToken);
             var activity = ProtocolJsonSerializer.ToObject<Activity>(body);
-            // Plan helpers use the connector directly; bridge that fake service boundary into TestFlow's queue.
+            // Bridge the simulated connector boundary into TestFlow's reply queue.
             var responses = await context.Adapter.SendActivitiesAsync(context, [activity], cancellationToken);
             return new HttpResponseMessage(HttpStatusCode.OK)
             {

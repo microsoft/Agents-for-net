@@ -15,7 +15,7 @@ namespace Microsoft.Agents.Builder.Tests;
 public class StreamingResponseFinalDeliveryTests
 {
     [Fact]
-    public async Task BufferedFinal_UsesCustomDeliveryWithComposedMetadata()
+    public async Task BufferedFinal_FinalizerReceivesComposedMetadata()
     {
         var sent = new List<IActivity>();
         using var context = CreateContext(Channels.Test, activities => sent.AddRange(activities));
@@ -27,12 +27,15 @@ public class StreamingResponseFinalDeliveryTests
         IActivity delivered = null;
         using var cancellation = new CancellationTokenSource();
 
-        var result = await context.StreamingResponse.EndStreamAsync((activity, token) =>
+        var lifecycle = Assert.IsAssignableFrom<IStreamingResponseLifecycle>(context.StreamingResponse);
+        lifecycle.RegisterFinalizer((finalization, token) =>
         {
             Assert.Equal(cancellation.Token, token);
-            delivered = activity;
-            return Task.FromResult(new ResourceResponse("final"));
-        }, cancellation.Token);
+            delivered = finalization.FinalActivity;
+            return finalization.SendAsync(_ => Task.FromResult(new ResourceResponse("final")), token);
+        });
+
+        var result = await context.StreamingResponse.EndStreamAsync(cancellation.Token);
 
         Assert.Equal(StreamingResponseResult.Success, result);
         Assert.Empty(sent);
@@ -47,7 +50,7 @@ public class StreamingResponseFinalDeliveryTests
     }
 
     [Fact]
-    public async Task StreamingFinal_UsesCustomDeliveryWithAssignedStreamId()
+    public async Task StreamingFinal_FinalizerReceivesAssignedStreamId()
     {
         var sent = new List<IActivity>();
         using var context = CreateContext(Channels.Msteams, activities => sent.AddRange(activities));
@@ -55,11 +58,15 @@ public class StreamingResponseFinalDeliveryTests
         context.StreamingResponse.QueueTextChunk("Final answer.");
         IActivity delivered = null;
 
-        var result = await context.StreamingResponse.EndStreamAsync((activity, _) =>
+        var lifecycle = Assert.IsAssignableFrom<IStreamingResponseLifecycle>(context.StreamingResponse);
+        lifecycle.RegisterFinalizer((finalization, token) =>
         {
-            delivered = activity;
-            return Task.FromResult(new ResourceResponse("final"));
+            delivered = finalization.FinalActivity;
+            Assert.Equal("stream-id", finalization.StreamId);
+            return finalization.SendAsync(_ => Task.FromResult(new ResourceResponse("final")), token);
         });
+
+        var result = await context.StreamingResponse.EndStreamAsync();
 
         Assert.Equal(StreamingResponseResult.Success, result);
         Assert.All(sent, activity => Assert.Equal(ActivityTypes.Typing, activity.Type));
@@ -71,7 +78,7 @@ public class StreamingResponseFinalDeliveryTests
     }
 
     [Fact]
-    public async Task EarlierServiceTimeout_UsesCustomFinalDeliveryInsteadOfUpdating()
+    public async Task EarlierServiceTimeout_FinalizerReceivesUpdateIntent()
     {
         using var context = CreateContext(Channels.Msteams, _ => throw new ErrorResponseException("Stream timeout.")
         {
@@ -85,11 +92,15 @@ public class StreamingResponseFinalDeliveryTests
         context.StreamingResponse.QueueTextChunk("Recovered answer.");
         IActivity delivered = null;
 
-        var result = await context.StreamingResponse.EndStreamAsync((activity, _) =>
+        var lifecycle = Assert.IsAssignableFrom<IStreamingResponseLifecycle>(context.StreamingResponse);
+        lifecycle.RegisterFinalizer((finalization, _) =>
         {
-            delivered = activity;
-            return Task.FromResult(new ResourceResponse("recovered"));
+            delivered = finalization.FinalActivity;
+            Assert.True(finalization.IsUpdate);
+            return Task.CompletedTask;
         });
+
+        var result = await context.StreamingResponse.EndStreamAsync();
 
         Assert.Equal(StreamingResponseResult.Success, result);
         Assert.Equal("Recovered answer.", delivered.Text);
@@ -99,92 +110,68 @@ public class StreamingResponseFinalDeliveryTests
     [Theory]
     [InlineData(Channels.Test)]
     [InlineData(Channels.Msteams)]
-    public async Task CustomDeliveryFailure_PropagatesToEndingCaller(string channelId)
+    public async Task FinalizerFailure_PropagatesToEndingCaller(string channelId)
     {
         using var context = CreateContext(channelId);
         await context.StreamingResponse.QueueInformativeUpdateAsync("Working.");
         context.StreamingResponse.QueueTextChunk("Final answer.");
         var failure = new InvalidOperationException("Delivery failed.");
+        var lifecycle = Assert.IsAssignableFrom<IStreamingResponseLifecycle>(context.StreamingResponse);
+        lifecycle.RegisterFinalizer((_, _) => Task.FromException(failure));
 
         var exception = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            context.StreamingResponse.EndStreamAsync((_, _) => Task.FromException<ResourceResponse>(failure)));
+            context.StreamingResponse.EndStreamAsync());
 
         Assert.Same(failure, exception);
     }
 
-    [Theory]
-    [InlineData(Channels.Test)]
-    [InlineData(Channels.Msteams)]
-    public async Task CanceledFinalDelivery_DoesNotInvokeSender(string channelId)
+    [Fact]
+    public async Task TrackedDelivery_CanceledTokenDoesNotInvokeSender()
     {
-        using var context = CreateContext(channelId);
-        await context.StreamingResponse.QueueInformativeUpdateAsync("Working.");
-        context.StreamingResponse.QueueTextChunk("Final answer.");
+        var finalization = new StreamingResponseFinalizationContext(
+            new Activity { Text = "Answer." }, StreamingResponseEndReason.Completed);
         using var cancellation = new CancellationTokenSource();
         cancellation.Cancel();
         var deliveries = 0;
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
-            context.StreamingResponse.EndStreamAsync((_, _) =>
+            finalization.SendAsync(_ =>
             {
                 deliveries++;
                 return Task.FromResult(new ResourceResponse("final"));
             }, cancellation.Token));
 
         Assert.Equal(0, deliveries);
+        Assert.Equal(StreamingResponseDeliveryStatus.NotSent, finalization.Delivery.Status);
     }
 
     [Fact]
-    public async Task RepeatedEnding_DoesNotRedeliverAndResetDoesNotRetainSender()
+    public async Task RepeatedEnding_DoesNotRedeliverAndResetDoesNotRetainFinalizer()
     {
         using var context = CreateContext(Channels.Test);
         var firstDeliveries = 0;
         context.StreamingResponse.QueueTextChunk("First.");
-        Func<IActivity, CancellationToken, Task<ResourceResponse>> sender = (_, _) =>
+        var lifecycle = Assert.IsAssignableFrom<IStreamingResponseLifecycle>(context.StreamingResponse);
+        lifecycle.RegisterFinalizer((finalization, token) =>
         {
             firstDeliveries++;
-            return Task.FromResult(new ResourceResponse("first"));
-        };
-        Assert.Equal(StreamingResponseResult.Success, await context.StreamingResponse.EndStreamAsync(sender));
-        Assert.Equal(StreamingResponseResult.AlreadyEnded, await context.StreamingResponse.EndStreamAsync(sender));
+            return finalization.SendAsync(_ => Task.FromResult(new ResourceResponse("first")), token);
+        });
+        Assert.Equal(StreamingResponseResult.Success, await context.StreamingResponse.EndStreamAsync());
+        Assert.Equal(StreamingResponseResult.AlreadyEnded, await context.StreamingResponse.EndStreamAsync());
 
         await context.StreamingResponse.ResetAsync();
         context.StreamingResponse.QueueTextChunk("Second.");
         IActivity second = null;
-        Assert.Equal(StreamingResponseResult.Success, await context.StreamingResponse.EndStreamAsync((activity, _) =>
+        lifecycle.RegisterFinalizer((finalization, token) =>
         {
-            second = activity;
-            return Task.FromResult(new ResourceResponse("second"));
-        }));
+            second = finalization.FinalActivity;
+            return finalization.SendAsync(_ => Task.FromResult(new ResourceResponse("second")), token);
+        });
+        Assert.Equal(StreamingResponseResult.Success, await context.StreamingResponse.EndStreamAsync());
 
         Assert.Equal(1, firstDeliveries);
         Assert.Equal("Second.", second.Text);
-    }
-
-    [Fact]
-    public async Task EmptyBufferedResponse_DoesNotInvokeCustomSender()
-    {
-        using var context = CreateContext(Channels.Test);
-        var result = await context.StreamingResponse.EndStreamAsync((_, _) =>
-            throw new InvalidOperationException("There is no final payload to deliver."));
-
-        Assert.Equal(StreamingResponseResult.Success, result);
-    }
-
-    [Fact]
-    public async Task NullFinalSender_DoesNotConsumeDefaultCompletion()
-    {
-        var sent = new List<IActivity>();
-        using var context = CreateContext(Channels.Test, activities => sent.AddRange(activities));
-        context.StreamingResponse.QueueTextChunk("Answer.");
-
-        var error = await Assert.ThrowsAsync<ArgumentNullException>(() =>
-            context.StreamingResponse.EndStreamAsync(
-                (Func<IActivity, CancellationToken, Task<ResourceResponse>>)null));
-
-        Assert.Equal("finalActivitySender", error.ParamName);
-        Assert.Equal(StreamingResponseResult.Success, await context.StreamingResponse.EndStreamAsync());
-        Assert.Equal("Answer.", Assert.Single(sent).Text);
     }
 
     private static TurnContext CreateContext(string channelId, Action<IActivity[]> onSend = null)

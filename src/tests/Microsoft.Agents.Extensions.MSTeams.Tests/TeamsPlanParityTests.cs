@@ -37,14 +37,13 @@ public partial class TeamsPlanTests
     {
         using var native = new PlanEnvironment();
         using var upstream = new PlanEnvironment();
-        await upstream.Context.SetTeamsApiClient(NullLoggerFactory.Instance);
         var binding = new PlanOptions
         {
             ConversationId = "conversation",
             ReplyToId = "original-prompt",
             ReplyChain = chatThread ? new PlanReplyChain { ChatOrChannelId = "chat/id", ReplyChainId = "root/id" } : null
         };
-        var nativePlan = TeamsAgentExtension.CreatePlan(native.Context, binding);
+        var nativePlan = new TeamsPlan(native.Context, binding);
         var upstreamPlan = new UpstreamPlan(upstream.Context.GetTeamsApiClient(), binding);
         var step = NewStep();
         step.Status = PlanStepStatuses.Blocked;
@@ -111,14 +110,13 @@ public partial class TeamsPlanTests
     {
         using var native = new PlanEnvironment();
         using var upstream = new PlanEnvironment();
-        await upstream.Context.SetTeamsApiClient(NullLoggerFactory.Instance);
         var binding = new PlanOptions
         {
             ConversationId = "conversation",
             ReplyToId = "prompt",
             ReplyChain = chatThread ? new PlanReplyChain { ChatOrChannelId = "chat/id", ReplyChainId = "root/id" } : null
         };
-        var nativePlan = TeamsAgentExtension.CreatePlan(native.Context, binding);
+        var nativePlan = native.Context.StreamingResponse.AttachTeamsPlan(native.Context, binding);
         var upstreamPlan = new UpstreamPlan(upstream.Context.GetTeamsApiClient(), binding);
         using var httpClient = upstream.CreateHttpClient();
         var client = new Microsoft.Teams.Core.ConversationClient(
@@ -129,7 +127,8 @@ public partial class TeamsPlanTests
         await writer.SendInformativeUpdateAsync("Working.");
         native.Context.StreamingResponse.QueueTextChunk("Answer.");
         await writer.AppendResponseAsync("Answer.");
-        Assert.Equal(StreamingResponseResult.Success, await nativePlan.CompleteStreamingAsync());
+        nativePlan.RequestCompletion();
+        Assert.Equal(StreamingResponseResult.Success, await native.Context.StreamingResponse.EndStreamAsync());
         await writer.FinalizeResponseAsync(upstreamPlan.Completion());
 
         AssertEquivalentStreamingUpdate(upstream.Requests[0], native.Requests[0]);

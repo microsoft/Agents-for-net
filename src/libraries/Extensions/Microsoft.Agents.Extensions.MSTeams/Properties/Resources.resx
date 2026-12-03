@@ -138,17 +138,26 @@
   <data name="PlanCompletionOperationInvalid" xml:space="preserve">
     <value>A completion message cannot contain a different Plan operation.</value>
   </data>
-  <data name="PlanConnectorClientMissing" xml:space="preserve">
-    <value>Plan reply-chain delivery requires the current turn's Core IConnectorClient.</value>
-  </data>
-  <data name="PlanReplyChainTransportRequired" xml:space="preserve">
-    <value>Plan reply-chain delivery requires the turn's service-scoped IRestTransport.</value>
-  </data>
-  <data name="PlanReplyChainRequestFailed" xml:space="preserve">
-    <value>Plan reply-chain delivery failed with HTTP {0} ({1}).</value>
+  <data name="PlanApiClientMissing" xml:space="preserve">
+    <value>Plan reply-chain delivery requires the turn's registered Microsoft Teams ApiClient.</value>
   </data>
   <data name="PlanInvalidLifecycleOperation" xml:space="preserve">
     <value>Invalid Plan lifecycle operation.</value>
+  </data>
+  <data name="PlanWriterLifecycleRequired" xml:space="preserve">
+    <value>Attaching a Teams Plan requires a writer that supports IStreamingResponseLifecycle.</value>
+  </data>
+  <data name="PlanWriterContextMismatch" xml:space="preserve">
+    <value>Attach the Plan to the streaming response exposed by the supplied turn context.</value>
+  </data>
+  <data name="PlanMustBeAttached" xml:space="preserve">
+    <value>Attach the Plan to a response sequence before requesting completion or continuation.</value>
+  </data>
+  <data name="PlanAlreadyTerminal" xml:space="preserve">
+    <value>The Plan is terminal and cannot send further Plan activities.</value>
+  </data>
+  <data name="PlanAttachedCompletionRequired" xml:space="preserve">
+    <value>For an attached Plan, request completion and end the streaming response normally.</value>
   </data>
   <data name="RouteSelectorAlreadyDefined" xml:space="preserve">
     <value>A selector has already been defined for this route. Multiple selectors are not supported. Builder method '{0}'.</value>

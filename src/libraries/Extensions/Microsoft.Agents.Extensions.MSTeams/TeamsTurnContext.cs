@@ -18,6 +18,8 @@ namespace Microsoft.Agents.Extensions.MSTeams;
 
 public class TeamsTurnContext : TurnContextWrapper, ITeamsTurnContext
 {
+    // The same turn can send different Plans concurrently. Async-flow scope keeps each saved
+    // binding attached to its own send, without retargeting nested or later ordinary messages.
     private static readonly AsyncLocal<PlanSendScope?> ActivePlanSend = new();
     private readonly object _planHookLock = new();
     private bool _planBindingHookRegistered;
@@ -33,11 +35,10 @@ public class TeamsTurnContext : TurnContextWrapper, ITeamsTurnContext
     /// <inheritdoc/>
     public Microsoft.Teams.Apps.Clients.ApiClient Client => _turnContext.Services.Get<Microsoft.Teams.Apps.Clients.ApiClient>();
 
-    /// <inheritdoc/>
-    [Experimental("ExperimentalTeamsPlan")]
-    public TeamsPlan CreatePlan(Microsoft.Teams.Apps.PlanOptions? options = null)
-        => TeamsAgentExtension.CreatePlan(this, options);
-
+    /// <summary>
+    /// Runs Plan output through context hooks while restoring its saved prompt binding.
+    /// A fresh, non-hosted chat completion can supply the one transport operation missing from the connector API.
+    /// </summary>
     [Experimental("ExperimentalTeamsPlan")]
     internal async Task<ResourceResponse[]> SendPlanActivityAsync(
         IActivity activity,
@@ -45,24 +46,7 @@ public class TeamsTurnContext : TurnContextWrapper, ITeamsTurnContext
         Func<IActivity, CancellationToken, Task<ResourceResponse>>? sendReplyChain,
         CancellationToken cancellationToken)
     {
-        lock (_planHookLock)
-        {
-            if (!_planBindingHookRegistered)
-            {
-                OnSendActivities((context, activities, next) =>
-                {
-                    if (ActivePlanSend.Value is { } scope && ReferenceEquals(scope.Context, this))
-                    {
-                        foreach (var outgoing in activities.Where(HasPlanInfo))
-                        {
-                            outgoing.ApplyConversationReference(scope.Reference);
-                        }
-                    }
-                    return next();
-                });
-                _planBindingHookRegistered = true;
-            }
-        }
+        EnsurePlanHooks();
 
         var previous = ActivePlanSend.Value;
         var send = new PlanSendScope(this, reference);
@@ -72,6 +56,8 @@ public class TeamsTurnContext : TurnContextWrapper, ITeamsTurnContext
             if (sendReplyChain != null && NeedsReplyChain(activity)
                 && _turnContext.Activity.DeliveryMode is not (DeliveryModes.Stream or DeliveryModes.ExpectReplies))
             {
+                // Hosted responses belong to the adapter's response queue; established streams
+                // already have an activity identity. Neither should become a fresh reply-chain POST.
                 // Append at send time so previously registered outgoing hooks can inspect or suppress the REST call.
                 lock (_planHookLock)
                 {
@@ -124,6 +110,75 @@ public class TeamsTurnContext : TurnContextWrapper, ITeamsTurnContext
         }
     }
 
+    /// <summary>
+    /// Applies Plan-owned binding and PUT sanitization without bypassing the normal update hooks/adapter.
+    /// </summary>
+    [Experimental("ExperimentalTeamsPlan")]
+    internal async Task<ResourceResponse> UpdatePlanActivityAsync(
+        IActivity activity, ConversationReference reference, CancellationToken cancellationToken)
+    {
+        EnsurePlanHooks();
+        var previous = ActivePlanSend.Value;
+        ActivePlanSend.Value = new PlanSendScope(this, reference);
+        try
+        {
+            return await UpdateActivityAsync(activity, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            ActivePlanSend.Value = previous;
+        }
+    }
+
+    /// <summary>
+    /// Installs per-wrapper hooks once; async-flow scope decides which individual operations they may affect.
+    /// </summary>
+    [Experimental("ExperimentalTeamsPlan")]
+    private void EnsurePlanHooks()
+    {
+        lock (_planHookLock)
+        {
+            if (_planBindingHookRegistered)
+            {
+                return;
+            }
+            OnSendActivities((context, activities, next) =>
+            {
+                if (ActivePlanSend.Value is { } scope && ReferenceEquals(scope.Context, this))
+                {
+                    foreach (var outgoing in activities.Where(activity =>
+                        activity.Entities?.Any(entity => entity.Type == Models.PlanInfoEntity.EntityName) == true))
+                    {
+                        // TurnContext first applies the current turn's reference. Restore only Plan
+                        // activities to their original prompt, leaving additional/nested messages alone.
+                        outgoing.ApplyConversationReference(scope.Reference);
+                    }
+                }
+                return next();
+            });
+            OnUpdateActivity((context, activity, next) =>
+            {
+                if (ActivePlanSend.Value is { } scope && ReferenceEquals(scope.Context, this))
+                {
+                    activity.ApplyConversationReference(scope.Reference);
+                    if (activity.Entities != null)
+                    {
+                        foreach (var entity in activity.Entities.Where(entity =>
+                            string.Equals(entity.Type, Models.PlanInfoEntity.EntityName, StringComparison.OrdinalIgnoreCase)).ToArray())
+                        {
+                            // Teams rejects planInfo on PUT. Mutate the supplied object: TurnContext's
+                            // terminal adapter delegate has already captured this same activity instance.
+                            activity.Entities.Remove(entity);
+                        }
+                    }
+                }
+                return next();
+            });
+            _planBindingHookRegistered = true;
+        }
+    }
+
+    // Restoring the previous scope in finally also supports nested sends without leaking a binding.
     private sealed class PlanSendScope(TeamsTurnContext context, ConversationReference reference)
     {
         internal TeamsTurnContext Context { get; } = context;

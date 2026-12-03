@@ -3,10 +3,6 @@
   "package": "Microsoft.Teams.Apps",
   "declaredVersion": "2.2.0",
   "sourceRoot": "src/libraries/Extensions/Microsoft.Agents.Extensions.MSTeams",
-  "sourceReview": {
-    "outcome": "no-usage-metadata-change",
-    "reason": "Graph helpers add an opt-in terminal HTTP handler factory shared with Teams turn wrappers while preserving Graph's default transport and middleware. The changed extension/context code preserves all Microsoft.Teams.Apps receiver, payload, routing, and public return types; only Microsoft.Graph and System.Net.Http transport composition changes, so no Teams API usage or capability mapping changes are required."
-  },
   "compatibilityReviews": [
     {
       "fromVersion": "2.1.0",
@@ -21,7 +17,8 @@
     }
   ],
   "usages": [
-    { "upstreamSymbol": "Microsoft.Teams.Apps.Clients.ApiClient", "members": [], "usageKinds": ["extension-receiver"], "exposure": "publicly-exposed", "files": ["src/libraries/Extensions/Microsoft.Agents.Extensions.MSTeams/TeamsApiClientExtensions.cs"] },
+    { "upstreamSymbol": "Microsoft.Teams.Apps.Clients.ApiClient", "members": ["Conversations"], "usageKinds": ["extension-receiver", "mapping"], "exposure": "publicly-exposed", "files": ["src/libraries/Extensions/Microsoft.Agents.Extensions.MSTeams/TeamsApiClientExtensions.cs", "src/libraries/Extensions/Microsoft.Agents.Extensions.MSTeams/TeamsPlan.cs"] },
+    { "upstreamSymbol": "Microsoft.Teams.Apps.Clients.ConversationApiClient", "members": ["CreateReplyChainActivityAsync"], "usageKinds": ["mapping"], "exposure": "internal-only", "files": ["src/libraries/Extensions/Microsoft.Agents.Extensions.MSTeams/TeamsPlan.cs"] },
     { "upstreamSymbol": "Microsoft.Teams.Apps.Clients.MeetingDetails", "members": [], "usageKinds": ["return-type"], "exposure": "publicly-exposed", "files": ["src/libraries/Extensions/Microsoft.Agents.Extensions.MSTeams/TeamsApiClientExtensions.cs"] },
     { "upstreamSymbol": "Microsoft.Teams.Apps.ConversationEventType", "members": ["ChannelCreated", "ChannelDeleted", "ChannelMemberAdded", "ChannelMemberRemoved", "ChannelRenamed", "ChannelRestored", "ChannelShared", "ChannelUnShared", "TeamArchived", "TeamDeleted", "TeamRenamed", "TeamRestored", "TeamUnarchived"], "usageKinds": ["routing"], "exposure": "internal-only", "files": ["src/libraries/Extensions/Microsoft.Agents.Extensions.MSTeams/Channels/ChannelUpdateRouteBuilder.cs", "src/libraries/Extensions/Microsoft.Agents.Extensions.MSTeams/Teams/TeamUpdateRouteBuilder.cs"] },
     { "upstreamSymbol": "Microsoft.Teams.Apps.EventName", "members": [], "usageKinds": ["routing"], "exposure": "internal-only", "files": ["src/libraries/Extensions/Microsoft.Agents.Extensions.MSTeams/App/TeamsEventRouteBuilder.cs"] },
@@ -44,7 +41,7 @@
     { "upstreamSymbol": "Microsoft.Teams.Apps.MessageExtensions.MessageExtensionResponseType", "members": [], "usageKinds": ["mapping"], "exposure": "internal-only", "files": ["src/libraries/Extensions/Microsoft.Agents.Extensions.MSTeams/MessageExtensions/MessageExtension.cs"] },
     { "upstreamSymbol": "Microsoft.Teams.Apps.MessageExtensions.MessageExtensionResponseTypes", "members": ["Message"], "usageKinds": ["mapping"], "exposure": "internal-only", "files": ["src/libraries/Extensions/Microsoft.Agents.Extensions.MSTeams/MessageExtensions/MessageExtension.cs"] },
     { "upstreamSymbol": "Microsoft.Teams.Apps.MessageReaction", "members": [], "usageKinds": ["handler-payload"], "exposure": "publicly-exposed", "files": ["src/libraries/Extensions/Microsoft.Agents.Extensions.MSTeams/App/TeamsReactionsAddedRouteBuilder.cs"] },
-    { "upstreamSymbol": "Microsoft.Teams.Apps.PlanOptions", "members": [".ctor", "ConversationId", "ReplyChain", "ReplyToId"], "usageKinds": ["model"], "exposure": "publicly-exposed", "files": ["src/libraries/Extensions/Microsoft.Agents.Extensions.MSTeams/ITeamsTurnContext.cs", "src/libraries/Extensions/Microsoft.Agents.Extensions.MSTeams/TeamsAgentExtension.cs", "src/libraries/Extensions/Microsoft.Agents.Extensions.MSTeams/TeamsPlan.cs", "src/libraries/Extensions/Microsoft.Agents.Extensions.MSTeams/TeamsTurnContext.cs"] },
+    { "upstreamSymbol": "Microsoft.Teams.Apps.PlanOptions", "members": [".ctor", "ConversationId", "ReplyChain", "ReplyToId"], "usageKinds": ["model"], "exposure": "publicly-exposed", "files": ["src/libraries/Extensions/Microsoft.Agents.Extensions.MSTeams/TeamsPlan.cs", "src/libraries/Extensions/Microsoft.Agents.Extensions.MSTeams/TeamsPlan.Lifecycle.cs", "src/libraries/Extensions/Microsoft.Agents.Extensions.MSTeams/TeamsPlanExtensions.cs"] },
     { "upstreamSymbol": "Microsoft.Teams.Apps.PlanReplyChain", "members": [".ctor", "ChatOrChannelId", "ReplyChainId"], "usageKinds": ["mapping"], "exposure": "internal-only", "files": ["src/libraries/Extensions/Microsoft.Agents.Extensions.MSTeams/TeamsPlan.cs"] },
     { "upstreamSymbol": "Microsoft.Teams.Apps.Schema.AttachmentContentType", "members": [".ctor", "HeroCard", "ThumbnailCard"], "usageKinds": ["mapping"], "exposure": "internal-only", "files": ["src/libraries/Extensions/Microsoft.Agents.Extensions.MSTeams/MessageExtensions/AttachmentExtensions.cs"] },
     { "upstreamSymbol": "Microsoft.Teams.Apps.Schema.ChatInfo", "members": ["Id"], "usageKinds": ["mapping"], "exposure": "internal-only", "files": ["src/libraries/Extensions/Microsoft.Agents.Extensions.MSTeams/TeamsPlan.cs"] },
@@ -53,7 +50,9 @@
     { "upstreamSymbol": "Microsoft.Teams.Apps.Schema.Entities.PlanTypes", "members": ["Complete", "Continue", "Error", "Start", "Stop"], "usageKinds": ["mapping"], "exposure": "internal-only", "files": ["src/libraries/Extensions/Microsoft.Agents.Extensions.MSTeams/TeamsPlan.cs"] },
     { "upstreamSymbol": "Microsoft.Teams.Apps.Schema.ReplyChainInfo", "members": ["Id"], "usageKinds": ["mapping"], "exposure": "internal-only", "files": ["src/libraries/Extensions/Microsoft.Agents.Extensions.MSTeams/TeamsPlan.cs"] },
     { "upstreamSymbol": "Microsoft.Teams.Apps.Schema.Team", "members": [], "usageKinds": ["model"], "exposure": "publicly-exposed", "files": ["src/libraries/Extensions/Microsoft.Agents.Extensions.MSTeams/Teams/TeamsTeam.cs"] },
-    { "upstreamSymbol": "Microsoft.Teams.Apps.Schema.TeamsActivity", "members": [], "usageKinds": ["return-type", "mapping"], "exposure": "publicly-exposed", "files": ["src/libraries/Extensions/Microsoft.Agents.Extensions.MSTeams/TeamsModelExtensions.cs"] },
+    { "upstreamSymbol": "Microsoft.Teams.Apps.Schema.TeamsActivity", "members": [], "usageKinds": ["return-type", "mapping"], "exposure": "publicly-exposed", "files": ["src/libraries/Extensions/Microsoft.Agents.Extensions.MSTeams/TeamsModelExtensions.cs", "src/libraries/Extensions/Microsoft.Agents.Extensions.MSTeams/TeamsPlan.cs"] },
+    { "upstreamSymbol": "Microsoft.Teams.Apps.Schema.TeamsActivityInput", "members": [], "usageKinds": ["mapping"], "exposure": "internal-only", "files": ["src/libraries/Extensions/Microsoft.Agents.Extensions.MSTeams/TeamsPlan.cs"] },
+    { "upstreamSymbol": "Microsoft.Teams.Apps.Schema.TeamsActivityInputJsonContext", "members": ["Default", "TeamsActivityInput"], "usageKinds": ["mapping"], "exposure": "internal-only", "files": ["src/libraries/Extensions/Microsoft.Agents.Extensions.MSTeams/TeamsPlan.cs"] },
     { "upstreamSymbol": "Microsoft.Teams.Apps.Schema.TeamsAttachment", "members": [".ctor", "Content", "ContentType", "ContentUrl", "Name", "Properties", "ThumbnailUrl"], "usageKinds": ["model", "mapping"], "exposure": "publicly-exposed", "files": ["src/libraries/Extensions/Microsoft.Agents.Extensions.MSTeams/MessageExtensions/AttachmentExtensions.cs"] },
     { "upstreamSymbol": "Microsoft.Teams.Apps.Schema.TeamsChannel", "members": ["Id"], "usageKinds": ["model"], "exposure": "publicly-exposed", "files": ["src/libraries/Extensions/Microsoft.Agents.Extensions.MSTeams/Channels/TeamsChannel.cs"] },
     { "upstreamSymbol": "Microsoft.Teams.Apps.Schema.TeamsChannelAccount", "members": [], "usageKinds": ["model"], "exposure": "publicly-exposed", "files": ["src/libraries/Extensions/Microsoft.Agents.Extensions.MSTeams/ITeamsActivity.cs"] },

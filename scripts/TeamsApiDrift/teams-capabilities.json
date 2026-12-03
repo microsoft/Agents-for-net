@@ -6,7 +6,7 @@
       "description": "Team/channel lifecycle routing and conversation/thread metadata.",
       "owners": ["agents-sdk-msteams"],
       "upstreamNamespaces": ["Microsoft.Teams.Apps.Schema"],
-      "upstreamTypes": ["Microsoft.Teams.Apps.ConversationEventType", "Microsoft.Teams.Apps.Schema.ChatInfo", "Microsoft.Teams.Apps.Schema.ReplyChainInfo", "Microsoft.Teams.Apps.Schema.TeamsChannelDataSource"],
+      "upstreamTypes": ["Microsoft.Teams.Apps.Clients.ConversationApiClient", "Microsoft.Teams.Apps.ConversationEventType", "Microsoft.Teams.Apps.Schema.ChatInfo", "Microsoft.Teams.Apps.Schema.ReplyChainInfo", "Microsoft.Teams.Apps.Schema.TeamsChannelDataSource"],
       "adoptionPolicy": "review-new-members"
     },
     "files": {
@@ -31,7 +31,7 @@
       "adoptionPolicy": "review-new-members"
     },
     "plans": {
-      "description": "Experimental Plan wire-model parity, step/status/source contracts, and saved prompt/thread bindings; native activities and delivery remain in MSTeams.",
+      "description": "Experimental Plan wire-model parity, step/status/source contracts, saved prompt/thread bindings, and response-attached completion/stop policies with independent answer acknowledgement; native activities, PUT sanitization, and Plan delivery remain in MSTeams.",
       "owners": ["agents-sdk-msteams"],
       "upstreamNamespaces": [],
       "upstreamTypes": [
@@ -58,7 +58,7 @@
       "description": "Shared activity and serialization mappings.",
       "owners": ["agents-sdk-msteams"],
       "upstreamNamespaces": ["Microsoft.Teams.Apps.Utils"],
-      "upstreamTypes": ["Microsoft.Teams.Apps.MessageActivity", "Microsoft.Teams.Apps.MessageReaction"],
+      "upstreamTypes": ["Microsoft.Teams.Apps.MessageActivity", "Microsoft.Teams.Apps.MessageReaction", "Microsoft.Teams.Apps.Schema.TeamsActivityInput", "Microsoft.Teams.Apps.Schema.TeamsActivityInputJsonContext"],
       "adoptionPolicy": "review-internal-additions"
     }
   },

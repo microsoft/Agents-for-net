@@ -18,8 +18,8 @@
     "full": "Experimental Teams Plans"
   },
   "description": {
-    "short": "Application-driven Plan progress and streamed demonstration responses.",
-    "full": "Demonstrates experimental Teams Plan lifecycle events, step revisions, sources, and streamed completion."
+    "short": "Teams Plan progress attached to a streamed answer.",
+    "full": "Demonstrates two progress steps and a streamed answer using an attached Teams Plan. No AI resource is required."
   },
   "accentColor": "#FFFFFF",
   "bots": [
