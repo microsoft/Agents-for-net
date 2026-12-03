@@ -1158,6 +1158,7 @@ namespace Microsoft.Agents.Builder
                             streamInfo.StreamType == StreamTypes.Final)
                         {
                             activity.Entities.Remove(streamInfo);
+                            activity.Id = StreamId;
                             updateFinalMessage = true;
                         }
                     }
