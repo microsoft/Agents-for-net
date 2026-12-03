@@ -904,26 +904,40 @@ public partial class TeamsPlanTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void TargetedPrompt_IsRejectedBeforeAnySend(bool activityTreatment)
+    [InlineData("recipient")]
+    [InlineData("typed")]
+    [InlineData("untyped")]
+    public void TargetedPrompt_IsRejectedBeforeAnySend(string targeting)
     {
         var incoming = Incoming();
-        if (activityTreatment)
+        if (targeting == "typed")
         {
             incoming.MakeTargetedActivity();
+        }
+        else if (targeting == "untyped")
+        {
+            incoming.Entities =
+            [
+                new Entity("activityTreatment")
+                {
+                    Properties = { ["treatment"] = JsonSerializer.SerializeToElement("targeted") }
+                }
+            ];
         }
         else
         {
             incoming.Recipient.Properties["isTargeted"] = JsonSerializer.SerializeToElement(true);
         }
         using var environment = new PlanEnvironment(incoming: incoming);
+        var original = ProtocolJsonSerializer.ToJson(incoming);
 
-        var error = Assert.Throws<ArgumentException>(() => new TeamsPlan(environment.Context));
+        var error = Assert.Throws<ArgumentException>(() =>
+            environment.Context.StreamingResponse.AttachTeamsPlan(environment.Context));
 
         Assert.Equal("turnContext", error.ParamName);
         Assert.Equal(-100003, error.HResult);
         Assert.Empty(environment.Requests);
+        Assert.Equal(original, ProtocolJsonSerializer.ToJson(incoming));
     }
 
     [Theory]

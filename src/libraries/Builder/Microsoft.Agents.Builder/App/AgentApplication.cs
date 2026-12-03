@@ -1046,9 +1046,7 @@ namespace Microsoft.Agents.Builder.App
                     }
                     try
                     {
-                        await response.EndStreamAsync(turnError != null || cancellationToken.IsCancellationRequested
-                            ? CancellationToken.None
-                            : cancellationToken).ConfigureAwait(false);
+                        await response.EndStreamAsync(cancellationToken).ConfigureAwait(false);
                     }
                     catch (Exception cleanupError) when (turnError != null)
                     {

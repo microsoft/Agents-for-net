@@ -133,7 +133,7 @@ namespace Microsoft.Agents.Extensions.MSTeams.Properties {
         }
 
         /// <summary>
-        ///   Looks up a localized string similar to Attach the Plan to a response sequence before requesting completion or continuation..
+        ///   Looks up a localized string similar to Attach the Plan to an active response sequence before sending progress or requesting completion or continuation..
         /// </summary>
         internal static string PlanMustBeAttached {
             get {

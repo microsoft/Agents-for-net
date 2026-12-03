@@ -528,6 +528,43 @@ public class StreamingResponseLifecycleTests
         Assert.Equal(cancelled ? StreamingResponseEndReason.Cancelled : StreamingResponseEndReason.Faulted, ended.Reason);
     }
 
+    [Fact]
+    public async Task ApplicationCleanup_PreservesCancellationForAnUnattachedStream()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var delivered = new ConcurrentQueue<IActivity>();
+        var adapter = CreateAdapter();
+        adapter.Setup(value => value.SendActivitiesAsync(
+            It.IsAny<ITurnContext>(), It.IsAny<IActivity[]>(), It.IsAny<CancellationToken>()))
+            .Returns<ITurnContext, IActivity[], CancellationToken>((_, activities, token) =>
+            {
+                token.ThrowIfCancellationRequested();
+                foreach (var activity in activities)
+                {
+                    delivered.Enqueue(activity.Clone());
+                }
+                return Task.FromResult(activities.Select(_ => new ResourceResponse("stream-id")).ToArray());
+            });
+        using var context = CreateContext(Channels.Msteams, adapter);
+        context.StreamingResponse.InitialDelay = int.MaxValue;
+        context.StreamingResponse.Interval = int.MaxValue;
+        context.StreamingResponse.EndStreamTimeout = 0;
+        var original = new OperationCanceledException("Work cancelled.", cancellation.Token);
+        var application = new AgentApplication(new AgentApplicationOptions((Microsoft.Agents.Storage.IStorage)null));
+        application.OnActivity(ActivityTypes.Message, async (turn, _, token) =>
+        {
+            await turn.StreamingResponse.QueueInformativeUpdateAsync("Thinking...", token);
+            turn.StreamingResponse.QueueTextChunk("Partial answer.");
+            cancellation.Cancel();
+            throw original;
+        });
+
+        var error = await Record.ExceptionAsync(() => application.OnTurnAsync(context, cancellation.Token));
+
+        Assert.Same(original, error);
+        Assert.Equal(ActivityTypes.Typing, Assert.Single(delivered).Type);
+    }
+
     private static Mock<IChannelAdapter> CreateAdapter()
     {
         var adapter = new Mock<IChannelAdapter>();

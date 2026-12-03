@@ -90,6 +90,92 @@ public partial class TeamsPlanTests
         Assert.False(plan.CompletionAcknowledged);
     }
 
+    [Theory]
+    [InlineData("end")]
+    [InlineData("reset")]
+    [InlineData("discard")]
+    public async Task AttachedPlan_EndingWaitsForAnInFlightStartBeforeStopping(string ending)
+    {
+        using var environment = new PlanEnvironment();
+        var reachedSend = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseSend = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        environment.Context.OnSendActivities(async (_, activities, next) =>
+        {
+            if (activities.Any(activity => activity.Entities?.OfType<PlanInfoEntity>()
+                .Any(entity => entity.PlanType.Value == "start") == true))
+            {
+                reachedSend.TrySetResult(true);
+                await releaseSend.Task;
+            }
+            return await next();
+        });
+        var response = environment.Context.StreamingResponse;
+        var plan = response.AttachTeamsPlan(environment.Context);
+        var start = plan.StartAsync([NewStep()]);
+        Task finalization = null;
+        Task update = null;
+        try
+        {
+            await reachedSend.Task.WaitAsync(TimeSpan.FromSeconds(5), TimeProvider.System);
+            finalization = ending switch
+            {
+                "reset" => response.ResetAsync(),
+                "discard" => response.DiscardAsync(),
+                _ => response.EndStreamAsync()
+            };
+            var endedBeforeStartAcknowledged = finalization.IsCompleted;
+            update = plan.UpdateAsync([NewStep()]);
+            releaseSend.TrySetResult(true);
+            await start.WaitAsync(TimeSpan.FromSeconds(5), TimeProvider.System);
+            await finalization.WaitAsync(TimeSpan.FromSeconds(5), TimeProvider.System);
+            var updateError = await Record.ExceptionAsync(() =>
+                update.WaitAsync(TimeSpan.FromSeconds(5), TimeProvider.System));
+
+            Assert.False(endedBeforeStartAcknowledged);
+            Assert.IsType<InvalidOperationException>(updateError);
+            Assert.Equal(new[] { "start", "stop" }, PlanOperations(environment.Requests));
+            Assert.DoesNotContain(environment.Requests, IsMessagePost);
+            Assert.Equal(TeamsPlanTerminalReason.Stopped, plan.TerminalReason);
+        }
+        finally
+        {
+            releaseSend.TrySetResult(true);
+            await start.WaitAsync(TimeSpan.FromSeconds(5), TimeProvider.System);
+            if (finalization != null)
+            {
+                await finalization.WaitAsync(TimeSpan.FromSeconds(5), TimeProvider.System);
+            }
+            if (update != null)
+            {
+                await Record.ExceptionAsync(() => update.WaitAsync(TimeSpan.FromSeconds(5), TimeProvider.System));
+            }
+        }
+    }
+
+    [Fact]
+    public async Task AttachedPlan_ProgressHookTerminationPreventsFurtherUpdates()
+    {
+        using var environment = new PlanEnvironment();
+        environment.Context.OnSendActivities((_, activities, next) =>
+        {
+            foreach (var entity in activities.SelectMany(activity => activity.Entities.OfType<PlanInfoEntity>())
+                .Where(entity => entity.PlanType.Value == "start"))
+            {
+                entity.PlanType = PlanTypes.Stop;
+            }
+            return next();
+        });
+        var response = environment.Context.StreamingResponse;
+        var plan = response.AttachTeamsPlan(environment.Context);
+
+        await plan.StartAsync([NewStep()]);
+
+        Assert.Equal(TeamsPlanTerminalReason.Stopped, plan.TerminalReason);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => plan.UpdateAsync([NewStep()]));
+        await response.EndStreamAsync();
+        Assert.Equal(new[] { "stop" }, PlanOperations(environment.Requests));
+    }
+
     [Fact]
     public async Task AttachedPlan_OrdinaryEndingDeliversOneComposedCompletion()
     {
@@ -152,6 +238,80 @@ public partial class TeamsPlanTests
 
         Assert.Equal(new[] { "start" }, PlanOperations(environment.Requests));
         Assert.Equal(TeamsPlanTerminalReason.None, plan.TerminalReason);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task AttachedPlan_RestoredAnswerOnlySendUsesTheSavedPrompt(bool continuation, bool cardOnly)
+    {
+        var incoming = Incoming("later-event");
+        incoming.DeliveryMode = cardOnly ? null : DeliveryModes.ExpectReplies;
+        var adapter = new TrackingConnectorAdapter();
+        using var environment = new PlanEnvironment(incoming: incoming, adapter: adapter);
+        var intercepted = false;
+        environment.Context.OnSendActivities(async (context, activities, next) =>
+        {
+            if (!intercepted && activities[0].Type == ActivityTypes.Message)
+            {
+                intercepted = true;
+                activities[0].Properties["intercepted"] = JsonSerializer.SerializeToElement(true);
+                await context.SendActivityAsync("Nested.");
+                var additional = activities[0].Clone();
+                additional.Properties.Remove("intercepted");
+                additional.Text = "Added.";
+                additional.Attachments.Clear();
+                activities.Add(additional);
+            }
+            return await next();
+        });
+        var response = environment.Context.StreamingResponse;
+        var plan = response.AttachTeamsPlan(environment.Context, new PlanOptions
+        {
+            ConversationId = "conversation",
+            ReplyToId = "original-prompt"
+        });
+        if (cardOnly)
+        {
+            response.AddAttachment(new Attachment { ContentType = "text/plain", Content = "Card." });
+        }
+        else
+        {
+            response.QueueTextChunk("Answer.");
+        }
+        if (continuation)
+        {
+            plan.RequestContinuation();
+        }
+
+        await response.EndStreamAsync();
+
+        var answer = Assert.Single(adapter.Activities, activity => activity.Properties.ContainsKey("intercepted"));
+        Assert.Equal("original-prompt", answer.ReplyToId);
+        Assert.DoesNotContain(answer.Entities, entity => entity.Type == "planInfo");
+        if (cardOnly)
+        {
+            Assert.Null(answer.Text);
+            Assert.Single(answer.Attachments);
+            var answerRequest = Assert.Single(environment.Requests, request =>
+                ProtocolJsonSerializer.ToObject<Activity>(request.Body).Properties.ContainsKey("intercepted"));
+            Assert.Equal("/teams/v3/conversations/conversation/activities/original-prompt", answerRequest.Uri.AbsolutePath);
+        }
+        else
+        {
+            Assert.Equal("Answer.", answer.Text);
+        }
+        var ordinary = adapter.Activities.Where(activity =>
+            activity.Type == ActivityTypes.Message && !activity.Properties.ContainsKey("intercepted")).ToArray();
+        Assert.Equal(2, ordinary.Length);
+        Assert.All(ordinary, activity => Assert.Equal("later-event", activity.ReplyToId));
+        var operations = adapter.Activities.SelectMany(activity => activity.Entities.OfType<PlanInfoEntity>())
+            .Select(entity => entity.PlanType.Value).ToArray();
+        Assert.Equal(continuation ? Array.Empty<string>() : new[] { "stop" }, operations);
+        Assert.False(plan.CompletionAcknowledged);
+        Assert.Equal(StreamingResponseDeliveryStatus.Acknowledged, plan.AnswerDelivery.Status);
     }
 
     [Theory]
@@ -314,7 +474,7 @@ public partial class TeamsPlanTests
     }
 
     [Fact]
-    public async Task AttachedPlan_ContinuationCannotStageCompletionOnAnEndedSequence()
+    public async Task AttachedPlan_ContinuationCannotSendProgressOrStageCompletionOnAnEndedSequence()
     {
         using var environment = new PlanEnvironment();
         var response = environment.Context.StreamingResponse;
@@ -324,6 +484,8 @@ public partial class TeamsPlanTests
         await response.EndStreamAsync();
 
         Assert.Throws<InvalidOperationException>(plan.RequestCompletion);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => plan.StartAsync([NewStep()]));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => plan.UpdateAsync([NewStep()]));
         await response.ResetAsync();
         response.AttachTeamsPlan(environment.Context, plan.Options);
         await response.EndStreamAsync();

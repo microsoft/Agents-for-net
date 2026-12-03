@@ -49,7 +49,7 @@ public class TeamsTurnContext : TurnContextWrapper, ITeamsTurnContext
         EnsurePlanHooks();
 
         var previous = ActivePlanSend.Value;
-        var send = new PlanSendScope(this, reference);
+        var send = new PlanSendScope(this, reference, activity);
         ActivePlanSend.Value = send;
         try
         {
@@ -119,7 +119,7 @@ public class TeamsTurnContext : TurnContextWrapper, ITeamsTurnContext
     {
         EnsurePlanHooks();
         var previous = ActivePlanSend.Value;
-        ActivePlanSend.Value = new PlanSendScope(this, reference);
+        ActivePlanSend.Value = new PlanSendScope(this, reference, activity);
         try
         {
             return await UpdateActivityAsync(activity, cancellationToken).ConfigureAwait(false);
@@ -147,10 +147,11 @@ public class TeamsTurnContext : TurnContextWrapper, ITeamsTurnContext
                 if (ActivePlanSend.Value is { } scope && ReferenceEquals(scope.Context, this))
                 {
                     foreach (var outgoing in activities.Where(activity =>
-                        activity.Entities?.Any(entity => entity.Type == Models.PlanInfoEntity.EntityName) == true))
+                        ReferenceEquals(activity, scope.Activity)
+                        || activity.Entities?.Any(entity => entity.Type == Models.PlanInfoEntity.EntityName) == true))
                     {
-                        // TurnContext first applies the current turn's reference. Restore only Plan
-                        // activities to their original prompt, leaving additional/nested messages alone.
+                        // Restore this scope's answer and Plan activities to the saved prompt;
+                        // additional/nested messages keep their ordinary turn binding.
                         outgoing.ApplyConversationReference(scope.Reference);
                     }
                 }
@@ -179,10 +180,11 @@ public class TeamsTurnContext : TurnContextWrapper, ITeamsTurnContext
     }
 
     // Restoring the previous scope in finally also supports nested sends without leaking a binding.
-    private sealed class PlanSendScope(TeamsTurnContext context, ConversationReference reference)
+    private sealed class PlanSendScope(TeamsTurnContext context, ConversationReference reference, IActivity activity)
     {
         internal TeamsTurnContext Context { get; } = context;
         internal ConversationReference Reference { get; } = reference;
+        internal IActivity Activity { get; } = activity;
     }
 
     /// <inheritdoc/>

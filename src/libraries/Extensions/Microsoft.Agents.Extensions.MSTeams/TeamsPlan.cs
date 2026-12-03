@@ -74,8 +74,10 @@ public sealed partial class TeamsPlan
         {
             throw ErrorHelper.CreateArgumentException(ErrorHelper.PlanRequiresTeamsTurn, nameof(turnContext));
         }
-        if (turnContext.Activity.IsTargetedActivity()
-            || (turnContext.Activity.Recipient?.Properties?.TryGetValue("isTargeted", out var targeted) == true
+        // Cloning materializes untyped treatment entities without changing the incoming prompt.
+        var prompt = turnContext.Activity.Clone();
+        if (prompt.IsTargetedActivity()
+            || (prompt.Recipient?.Properties?.TryGetValue("isTargeted", out var targeted) == true
                 && targeted.ValueKind == JsonValueKind.True))
         {
             throw ErrorHelper.CreateArgumentException(ErrorHelper.PlanTargetedPromptNotSupported, nameof(turnContext));
@@ -136,7 +138,7 @@ public sealed partial class TeamsPlan
     /// <param name="cancellationToken">Cancels this progress send, not the underlying application work.</param>
     /// <returns>A task that completes when the progress send finishes, not when the Plan or answer finishes.</returns>
     /// <exception cref="System.ArgumentNullException">The supported Plan's step collection is null.</exception>
-    /// <exception cref="System.InvalidOperationException">The helper has already observed a terminal Plan outcome.</exception>
+    /// <exception cref="System.InvalidOperationException">The attached response sequence has ended or the helper has observed a terminal Plan outcome.</exception>
     public Task StartAsync(IEnumerable<PlanStep> steps, CancellationToken cancellationToken = default)
     {
         if (!IsSupported)
@@ -160,7 +162,7 @@ public sealed partial class TeamsPlan
     /// <param name="cancellationToken">Cancels this progress send, not the underlying application work.</param>
     /// <returns>A task representing the progress send.</returns>
     /// <exception cref="System.ArgumentNullException">The supported Plan's step collection is null.</exception>
-    /// <exception cref="System.InvalidOperationException">The helper has already observed a terminal Plan outcome.</exception>
+    /// <exception cref="System.InvalidOperationException">The attached response sequence has ended or the helper has observed a terminal Plan outcome.</exception>
     public Task UpdateAsync(IEnumerable<PlanStep> steps, CancellationToken cancellationToken = default)
     {
         if (!IsSupported)
@@ -393,7 +395,15 @@ public sealed partial class TeamsPlan
         await _sendLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            EnsureActive();
+            var operation = activity.Entities?.OfType<PlanInfoEntity>().FirstOrDefault()?.PlanType.Value;
+            if (_attached && operation is ("start" or "continue"))
+            {
+                EnsureAttached();
+            }
+            else
+            {
+                EnsureActive();
+            }
             activity.Id = null;
             Func<IActivity, CancellationToken, Task<ResourceResponse>>? sendReplyChain = null;
             if (completion && Options.ReplyChain is { } replyChain)
@@ -411,7 +421,7 @@ public sealed partial class TeamsPlan
             {
                 // Hooks may suppress delivery. Only a returned acknowledgement advances Plan state.
                 _planOutputSent = true;
-                var operation = activity.Entities?.OfType<PlanInfoEntity>().FirstOrDefault()?.PlanType.Value;
+                operation = activity.Entities?.OfType<PlanInfoEntity>().FirstOrDefault()?.PlanType.Value;
                 if (completion)
                 {
                     TerminalReason = TeamsPlanTerminalReason.Completed;

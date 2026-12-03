@@ -196,6 +196,9 @@ public sealed partial class TeamsPlan
         Exception failure = null;
         try
         {
+            // Settle in-flight progress before deciding whether the Plan needs termination.
+            await _sendLock.WaitAsync(System.Threading.CancellationToken.None).ConfigureAwait(false);
+            _sendLock.Release();
             if (!finalization.IsCurrentSequence)
             {
                 // Reset may retire a sequence while its transport operation is still completing.
@@ -295,7 +298,8 @@ public sealed partial class TeamsPlan
     {
         // The single-send API synthesizes an empty response for suppressed sends. The batch API
         // preserves "no response", so suppression is not mistaken for an answer acknowledgement.
-        var responses = await _turnContext.SendActivitiesAsync([activity], cancellationToken).ConfigureAwait(false);
+        var responses = await _turnContext.SendPlanActivityAsync(
+            activity, GetConversationReference(), null, cancellationToken).ConfigureAwait(false);
         return responses?.FirstOrDefault();
     }
 
