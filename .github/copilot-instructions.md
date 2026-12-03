@@ -74,6 +74,8 @@ See `src/samples/EmptyAgent/Program.cs` for the canonical minimal example.
 - Full Microsoft Teams extensibility: message extensions, task modules, meeting events, channel/team lifecycle, and file consent
 - Aligns its models and public feature surface with the Teams SDK. When the Teams SDK removes a feature, MSTeams removes the corresponding feature rather than maintaining a compatibility implementation. These removals are breaking changes for MSTeams users and may occur in minor or patch releases.
 - Depends on teams.net's `Microsoft.Teams.Apps` NuGet package for Teams schema, API clients, and feature types (e.g. `Microsoft.Teams.Apps.Schema.TeamsChannelData`, `Microsoft.Teams.Apps.Clients.ApiClient`, `Microsoft.Teams.Apps.MessageExtensions.*`); it reimplements only routing on `AgentApplication`
+- The Teams SDK `Microsoft.Teams.Apps.Clients.ApiClient` is available through `ITeamsTurnContext.Client` or via `ITurnContext.Services`; reuse the registered client.
+- Do **not** reimplement `ApiClient`, its contained clients, or any of their methods unless explicitly instructed to do so.
 - Teams helper APIs do not need to mirror the Teams SDK's API design. Prioritize wire compatibility and reuse existing Agents SDK abstractions, including `TeamsTurnContext` and the normal outgoing adapter pipeline.
 - Agent 365 lifecycle events are not handled by the Agents SDK or the MSTeams extension. Use the A365 Agent Extension (`Microsoft.Agents.A365.Notifications`) for these events.
 - Enable with `[TeamsExtension]` attribute on a `partial AgentApplication` subclass — source generator creates a `TeamsExtension` property of type `TeamsAgentExtension`, eagerly initialized and registered during application construction
