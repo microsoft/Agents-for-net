@@ -39,9 +39,6 @@ namespace Microsoft.Agents.Builder.Tests
         [Theory]
         [InlineData("https://smba.trafficmanager.net/teams/")]
         [InlineData("https://graph.microsoft.com/v1.0/me")]
-        [InlineData("https://contoso.sharepoint.com/file")]
-        [InlineData("https://foo.svc.ms/download")]
-        [InlineData("https://account.blob.core.windows.net/container/blob")]
         [InlineData("https://webchat.botframework.com/callback")]
         public void Enabled_AllowsFirstPartyMicrosoftHosts(string url)
         {
@@ -49,6 +46,26 @@ namespace Microsoft.Agents.Builder.Tests
 
             Assert.True(validator.Enabled);
             Assert.True(validator.IsAllowed(url));
+        }
+
+        [Theory]
+        [InlineData("https://contoso.sharepoint.com/file", "contoso.sharepoint.com")]
+        [InlineData("https://foo.svc.ms/download", "foo.svc.ms")]
+        [InlineData("https://account.blob.core.windows.net/container/blob", "account.blob.core.windows.net")]
+        public void Enabled_AttachmentHostsRequireExplicitConfiguration(string url, string host)
+        {
+            var defaultValidator = new OutboundHostValidator(new OutboundHostValidatorOptions { Enabled = true });
+            var configuredValidator = new OutboundHostValidator(new OutboundHostValidatorOptions
+            {
+                Enabled = true,
+                Hosts = new List<string> { host }
+            });
+            var uri = new Uri(url);
+
+            Assert.False(defaultValidator.IsAllowed(url));
+            Assert.False(defaultValidator.IsAllowed(uri));
+            Assert.True(configuredValidator.IsAllowed(url));
+            Assert.True(configuredValidator.IsAllowed(uri));
         }
 
         [Theory]
