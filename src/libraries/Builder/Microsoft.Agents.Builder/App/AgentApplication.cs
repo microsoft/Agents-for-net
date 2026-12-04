@@ -857,6 +857,7 @@ namespace Microsoft.Agents.Builder.App
 
             bool routeMatched = false;
             bool routeAuthorized = false;
+            Exception turnError = null;
 
             try
             {
@@ -1002,6 +1003,10 @@ namespace Microsoft.Agents.Builder.App
                 }
                 catch (Exception ex)
                 {
+                    if (turnContext.StreamingResponse is IStreamingResponseLifecycle lifecycle)
+                    {
+                        lifecycle.SetFailure(ex);
+                    }
                     onTurnTelemetryScope.Share(routeAuthorized, routeMatched);
                     foreach (AgentApplicationTurnError errorHandler in _turnErrorHandlers)
                     {
@@ -1013,6 +1018,15 @@ namespace Microsoft.Agents.Builder.App
 
                 await turnState!.SaveStateAsync(turnContext, cancellationToken: cancellationToken).ConfigureAwait(false);
             }
+            catch (Exception exception)
+            {
+                turnError = exception;
+                if (turnContext.StreamingResponse is IStreamingResponseLifecycle lifecycle)
+                {
+                    lifecycle.SetFailure(exception);
+                }
+                throw;
+            }
             finally
             {
                 // Stop the typing worker for this turn if one was started.
@@ -1022,9 +1036,22 @@ namespace Microsoft.Agents.Builder.App
                     await typingWorker.DisposeAsync().ConfigureAwait(false);
                 }
 
-                if (turnContext.StreamingResponse != null && turnContext.StreamingResponse.IsStreamStarted())
+                var response = turnContext.StreamingResponse;
+                var responseLifecycle = response as IStreamingResponseLifecycle;
+                if (response != null && (response.IsStreamStarted() || responseLifecycle?.HasPendingFinalization == true))
                 {
-                    await turnContext.StreamingResponse.EndStreamAsync(cancellationToken).ConfigureAwait(false);
+                    if (cancellationToken.IsCancellationRequested)
+                    {
+                        responseLifecycle?.SetFailure(new OperationCanceledException(cancellationToken));
+                    }
+                    try
+                    {
+                        await response.EndStreamAsync(cancellationToken).ConfigureAwait(false);
+                    }
+                    catch (Exception cleanupError) when (turnError != null)
+                    {
+                        Logger.LogWarning(cleanupError, "Response finalization failed while preserving the original turn failure.");
+                    }
                 }
             }
         }

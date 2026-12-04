@@ -204,11 +204,82 @@ sequenceDiagram
 - **Final message metadata** — the root `AIEntity` is created or reused for AI labeling, referenced citations, or a sensitivity label. A sensitivity label does not imply AI-generated content. Existing metadata is retained unless the streaming response explicitly supplies its replacement.
 - **StreamId** — Teams assigns it from first response; WebChat/DirectLine/DeliveryModes.Stream SSE uses a pre-generated GUID set on every outgoing `Activity.Id`.
 - **EndStreamTimeout** — defaults to 2 minutes for queue draining during `EndStreamAsync` / `ResetAsync`, not total stream lifetime. If the queue doesn't drain in time, returns `Timeout`. This does not guarantee that an already pending transport send has completed or been canceled.
-- **ResetAsync** — allows reusing `StreamingResponse` for multiple streams in the same turn (waits for current stream to end first).
+- **ResetAsync** — allows reusing `StreamingResponse` for multiple streams in the same turn. It honors attached finalization policies even without text, clears the attachment, and resets both the queue-empty signal and pending-text state before a fresh sequence.
 - **Client timeout fallback** — a Teams timeout error switches to non-streaming mode and updates the existing stream activity with the final message. A timeout during the final send immediately updates the already-composed payload, preserving metadata and attachments without recomposing or duplicating them; failed final recovery returns `Error`. The M365 Copilot proactive timeout path later sends the final content as a normal message even if a timeout notification fails. A reset invalidates the previous stream's pending fallback.
 - **Recovery activity ID** — final-send recovery restores the original stream ID before updating, because a send adapter may clear the outgoing activity's ID before its HTTP request fails.
 - **M365 keep-alive clock** — the 35-second check is measured from stream start or the last informative update while the queue is empty. Ordinary text chunks and intermediate text sends do not reset this clock.
 - **No final payload means no send** — on a non-streaming channel, `EndStreamAsync` sends only when text, a `FinalMessage`, or prior updates exist.
+
+## Attached Response Lifecycle
+
+The optional `Microsoft.Agents.Builder.IStreamingResponseLifecycle` capability
+retains a finalizer on the **original writer for one response sequence**.
+`RegisterFinalizer` is synchronous and sends nothing. Ordinary `EndStreamAsync`,
+`ResetAsync`, and `AgentApplication` cleanup honor it, including a feature-only
+turn with no started text stream. A helper or framework holding the original
+response cannot accidentally bypass the retained policy.
+
+The finalizer receives a `StreamingResponseFinalizationContext` with the fully
+composed answer, or null if no answer was supplied, the ending reason, original
+stream ID, and timeout-update intent. Ending reasons distinguish normal ending,
+discard, fault, and cancellation; normal ending is not itself a business-success
+decision. A feature uses `SendAsync` to track an answer's acknowledgement,
+definite rejection, unknown outcome, or no send. The original delivery error is
+preserved. These outcomes are independent of any feature's remote
+acknowledgement.
+
+Only one final-delivery owner is allowed. A second registration is rejected
+before consuming the sequence. Custom writers can implement the optional
+interface; adding this capability does not change `IStreamingResponse`'s
+required implementation surface. Existing non-attached delivery behavior
+remains unchanged.
+
+```mermaid
+sequenceDiagram
+    participant Feature
+    participant Response as Original StreamingResponse
+    participant App as AgentApplication
+    participant Context as TurnContext
+
+    Feature->>Response: RegisterFinalizer(policy)
+    Note over Feature,Response: No send, reset, deletion, or replacement writer
+    alt Handler faults or is cancelled
+        App->>Response: SetFailure(originalException)
+    end
+    App->>Response: EndStreamAsync()
+    Response->>Response: Drain current sequence and compose optional answer
+    Response->>Feature: Finalize(context, reason)
+    opt Feature delivers an answer
+        Feature->>Context: SendActivitiesAsync or UpdateActivityAsync
+        Context-->>Feature: Acknowledgement or original failure
+    end
+    Note over App,Feature: Feature-only/empty turns still finalize;<br/>cleanup cannot mask the original turn failure
+```
+
+Protocol-specific policies belong in the extension, not Builder. For example,
+MSTeams decides when to request Plan completion or Stop and strips `planInfo`
+from its own PUT payloads. Builder supplies only lifecycle participation,
+composition, sequence identity, and coordinated discard.
+
+## Informative-Only Discard
+
+`Microsoft.Agents.Builder.StreamingResponseExtensions.DiscardAsync` uses the
+optional lifecycle capability independently of any channel feature. It refuses
+queued, buffered, or emitted answer text, attachments, and explicit final
+payloads, rather than relying on an empty pending queue.
+
+Discard stops the sequence's timer and prevents new content, waits for in-flight
+stream sends/updates to settle, runs the attachment's non-success ending policy,
+and deletes the acknowledged stream activity through
+`ITurnContext.DeleteActivityAsync`. It sends neither a final message nor a
+placeholder. Delete hooks and adapter behavior are retained.
+
+Only acknowledged deletion prepares a fresh sequence on the same writer.
+Cancellation, deletion failures, and missing stream acknowledgements propagate
+without claiming removal or silently resetting. A successful discard clears the
+old finalizer and sequence state; a late callback cannot reuse the deleted
+stream ID. This is intentionally different from `ResetAsync`, which ends the
+old response normally and may send a final.
 
 ## Related Source Files
 
@@ -216,6 +287,8 @@ sequenceDiagram
 |-----------|------|
 | StreamingResponse | `src/libraries/Builder/Microsoft.Agents.Builder/StreamingResponse.cs` |
 | IStreamingResponse | `src/libraries/Builder/Microsoft.Agents.Builder/IStreamingResponse.cs` |
+| Optional lifecycle contract | `src/libraries/Builder/Microsoft.Agents.Builder/IStreamingResponseLifecycle.cs` |
+| Lifecycle and discard implementation | `src/libraries/Builder/Microsoft.Agents.Builder/StreamingResponse.Lifecycle.cs` |
 | TurnContext (exposes StreamingResponse) | `src/libraries/Builder/Microsoft.Agents.Builder/TurnContext.cs` |
 | StreamInfo entity | `src/libraries/Core/Microsoft.Agents.Core/Models/StreamInfo.cs` |
 | StreamTypes constants | `src/libraries/Core/Microsoft.Agents.Core/Models/StreamTypes.cs` |

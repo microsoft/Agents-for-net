@@ -1840,6 +1840,55 @@ namespace Microsoft.Agents.Builder.Tests
             }
         }
 
+        [Fact]
+        public async Task StoppedTimer_LateFailureDoesNotCancelTheBufferedContinuation()
+        {
+            var pendingSend = new TaskCompletionSource<ResourceResponse[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var sendStarted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var adapter = new Mock<IChannelAdapter>();
+            adapter.Setup(value => value.SendActivitiesAsync(
+                It.IsAny<ITurnContext>(), It.IsAny<IActivity[]>(), It.IsAny<CancellationToken>()))
+                .Returns<ITurnContext, IActivity[], CancellationToken>((_, activities, _) =>
+                {
+                    if (activities[0].GetStreamingEntity()?.StreamType == StreamTypes.Streaming)
+                    {
+                        sendStarted.TrySetResult(true);
+                        return pendingSend.Task;
+                    }
+                    return Task.FromResult(new[] { new ResourceResponse("stream-id") });
+                });
+            using var context = new TurnContext(adapter.Object, new Activity
+            {
+                Type = ActivityTypes.Message,
+                ChannelId = Channels.Webchat
+            });
+            var response = context.StreamingResponse;
+            response.Interval = int.MaxValue;
+            response.InitialDelay = int.MaxValue;
+            response.EndStreamTimeout = 0;
+            response.QueueTextChunk("First part.");
+            var callback = InvokeTimerCallback(response, GetPrivateField<Timer>(response, "_timer"));
+            try
+            {
+                await sendStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), TimeProvider.System);
+                await response.SendStreamTimedOutNotification("Work continues.");
+                pendingSend.SetException(new InvalidOperationException("Old update failed."));
+                await callback.Completed.Task.WaitAsync(TimeSpan.FromSeconds(5), TimeProvider.System);
+
+                response.QueueTextChunk(" Continued.");
+
+                Assert.Empty(callback.Exceptions);
+                Assert.Equal("First part. Continued.", response.Message);
+                await response.EndStreamAsync();
+            }
+            finally
+            {
+                pendingSend.TrySetResult([new ResourceResponse("stream-id")]);
+                await callback.Completed.Task.WaitAsync(TimeSpan.FromSeconds(5), TimeProvider.System);
+                await response.ResetAsync();
+            }
+        }
+
         [Theory]
         [InlineData(false, 1)]
         [InlineData(true, 1)]
