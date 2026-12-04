@@ -68,13 +68,15 @@ public class A2AAgentStartupTests
         Assert.False(((IEndpointRouteBuilder)app).IsAgentAuthorizationConfigured());
     }
 
-    [Fact]
-    public void Production_WithPlaceholderTokenValidation_StillRequiresTokenValidation()
+    [Theory]
+    [InlineData("Development")]
+    [InlineData("Production")]
+    public void MissingAnonymousOptIn_WithPlaceholderTokenValidation_StillRequiresTokenValidation(string environment)
     {
         IConfiguration configuration = CreateConfiguration(configureTokenValidation: false);
+        configuration["AGENTSSDK_ALLOW_ANONYMOUS"] = "false";
 
-        Assert.True(A2AAgentStartup.ShouldEnableTokenValidation(configuration, new StubEnvironment(Environments.Production)));
-        Assert.False(A2AAgentStartup.ShouldEnableTokenValidation(configuration, new StubEnvironment(Environments.Development)));
+        Assert.True(A2AAgentStartup.ShouldEnableTokenValidation(configuration, new StubEnvironment(environment)));
     }
 
     [Theory]
@@ -234,6 +236,7 @@ public class A2AAgentStartupTests
 
     private static Dictionary<string, string?> CreateSettings(bool configureTokenValidation) => new()
     {
+        ["AGENTSSDK_ALLOW_ANONYMOUS"] = "true",
         ["TokenValidation:Audiences:0"] = configureTokenValidation ? TestAudience : "{{ClientId}}",
         ["TokenValidation:TenantId"] = configureTokenValidation ? TestTenantId : "{{TenantId}}",
     };

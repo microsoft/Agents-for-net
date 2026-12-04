@@ -5,6 +5,7 @@
       "launchBrowser": false,
       "environmentVariables": {
         "ASPNETCORE_ENVIRONMENT": "Development",
+        "AGENTSSDK_ALLOW_ANONYMOUS": "true",
         "A2AAdapterOptions__GrpcUrl": "https://localhost:3979/"
       },
       "applicationUrl": "https://localhost:3979;http://localhost:3978"
@@ -14,6 +15,7 @@
       "launchBrowser": false,
       "environmentVariables": {
         "ASPNETCORE_ENVIRONMENT": "Development",
+        "AGENTSSDK_ALLOW_ANONYMOUS": "true",
         "Kestrel__Endpoints__Http__Url": "http://localhost:3978",
         "Kestrel__Endpoints__Http__Protocols": "Http1",
         "Kestrel__Endpoints__Grpc__Url": "http://localhost:3980",

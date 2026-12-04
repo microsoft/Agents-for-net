@@ -5,10 +5,12 @@ using Microsoft.Agents.Builder;
 using Microsoft.Agents.Builder.App;
 using Microsoft.Agents.Builder.App.UserAuth;
 using Microsoft.Agents.Authentication;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using System;
@@ -18,11 +20,21 @@ using System.Net.Http;
 namespace Microsoft.Agents.Hosting.AspNetCore
 {
     /// <summary>
-    /// Marker service registered by <see cref="Microsoft.Agents.Hosting.AspNetCore.AgentHostExtensions.AddAgentAuthorization(Microsoft.Extensions.Hosting.IHostApplicationBuilder, System.Action{Microsoft.Extensions.Hosting.IHostApplicationBuilder}, System.Boolean?)"/> to indicate
-    /// that token validation was configured. Used by <see cref="Microsoft.Agents.Hosting.AspNetCore.AgentHostExtensions.MapDefaultAgentEndpoints(Microsoft.AspNetCore.Routing.IEndpointRouteBuilder, System.String)"/>
-    /// to determine whether endpoints should require authorization.
+    /// Resolved authorization policy registered by <see cref="Microsoft.Agents.Hosting.AspNetCore.AgentHostExtensions.AddAgentAuthorization(Microsoft.Extensions.Hosting.IHostApplicationBuilder, System.Action{Microsoft.Extensions.Hosting.IHostApplicationBuilder}, System.Boolean?)"/>.
     /// </summary>
-    internal sealed class AgentAuthConfigured { }
+    internal sealed class AgentAuthConfigured(bool enabled)
+    {
+        internal const string AllowAnonymousSetting = "AGENTSSDK_ALLOW_ANONYMOUS";
+        internal const string ConfigurationHelp = "Agent authentication is required by default in every environment. Configure authentication with AddAgentAuthorization. For anonymous local testing with Agents Playground only, set AGENTSSDK_ALLOW_ANONYMOUS=true in the launch profile's environmentVariables.";
+
+        internal bool Enabled { get; } = enabled;
+
+        internal static bool IsRequired(IServiceProvider services, IConfiguration configuration = null)
+        {
+            return services?.GetService<AgentAuthConfigured>()?.Enabled
+                ?? !((configuration ?? services?.GetService<IConfiguration>())?.GetValue<bool>(AllowAnonymousSetting) ?? false);
+        }
+    }
 
     /// <summary>
     /// Extension methods on <see cref="Microsoft.Extensions.Hosting.IHostApplicationBuilder"/> and <see cref="Microsoft.AspNetCore.Builder.WebApplication"/>
@@ -107,19 +119,19 @@ namespace Microsoft.Agents.Hosting.AspNetCore
         /// <param name="configure">Action that configures an ASP.NET Core authentication mechanism on the builder.</param>
         /// <param name="forceEnable">
         /// Override for whether authorization is enabled. When <c>null</c> (the default), authorization is
-        /// enabled in all environments except Development. Pass an explicit value to override — for example:
-        /// <c>forceEnable: !builder.Environment.IsDevelopment() &amp;&amp; !builder.Environment.IsEnvironment("Staging")</c>.
+        /// enabled unless <c>AGENTSSDK_ALLOW_ANONYMOUS</c> is explicitly <c>true</c>.
+        /// Pass an explicit value to override the launch-profile setting.
         /// </param>
         /// <returns>The same builder for chaining.</returns>
         /// <remarks>
         /// <para>
         /// When <paramref name="forceEnable"/> resolves to <c>true</c>, the <paramref name="configure"/> action
-        /// is invoked and a marker service is registered in DI. <see cref="Microsoft.Agents.Hosting.AspNetCore.AgentHostExtensions.MapDefaultAgentEndpoints(Microsoft.AspNetCore.Routing.IEndpointRouteBuilder, System.String)"/> checks
-        /// for this marker to decide whether to call <c>RequireAuthorization()</c> on agent endpoints.
+        /// is invoked. The resolved policy is registered in DI and is shared by endpoint mapping and
+        /// the HTTP adapter, including when authorization is explicitly disabled.
         /// </para>
         /// <para>
-        /// If this method is not called or <paramref name="forceEnable"/> resolves to <c>false</c>,
-        /// no authentication is configured and endpoints will allow anonymous access.
+        /// Anonymous local testing must be explicitly enabled, preferably in
+        /// <c>Properties\launchSettings.json</c>. The hosting environment does not disable authentication.
         /// </para>
         /// <para>
         /// To configure authentication manually without this method, register your authentication
@@ -132,14 +144,21 @@ namespace Microsoft.Agents.Hosting.AspNetCore
             ArgumentNullException.ThrowIfNull(builder);
             ArgumentNullException.ThrowIfNull(configure);
 
-            bool shouldEnable = forceEnable ?? !builder.Environment.IsDevelopment();
+            bool shouldEnable = forceEnable ?? AgentAuthConfigured.IsRequired(null, builder.Configuration);
 
             if (shouldEnable)
             {
-                configure(builder);
-                builder.Services.AddSingleton<AgentAuthConfigured>();
+                try
+                {
+                    configure(builder);
+                }
+                catch (Exception exception) when (exception is ArgumentException || exception is InvalidOperationException)
+                {
+                    throw new InvalidOperationException(AgentAuthConfigured.ConfigurationHelp, exception);
+                }
             }
 
+            builder.Services.AddSingleton(new AgentAuthConfigured(shouldEnable));
             return builder;
         }
 
@@ -516,13 +535,13 @@ namespace Microsoft.Agents.Hosting.AspNetCore
         }
 
         /// <summary>
-        /// Indicates whether agent authorization was configured via
+        /// Indicates whether agent authorization is enabled via
         /// <see cref="Microsoft.Agents.Hosting.AspNetCore.AgentHostExtensions.AddAgentAuthorization(Microsoft.Extensions.Hosting.IHostApplicationBuilder, System.Action{Microsoft.Extensions.Hosting.IHostApplicationBuilder}, System.Boolean?)"/>.
         /// </summary>
         /// <param name="endpoints">The endpoint route builder (e.g. the <see cref="Microsoft.AspNetCore.Builder.WebApplication"/>).</param>
         /// <returns>
-        /// <see langword="true"/> if <c>AddAgentAuthorization</c> enabled authorization (and therefore registered
-        /// authentication services); otherwise <see langword="false"/>.
+        /// <see langword="true"/> if authorization is enabled; <see langword="false"/> if anonymous
+        /// access was explicitly enabled.
         /// </returns>
         /// <remarks>
         /// This is the same signal <see cref="Microsoft.Agents.Hosting.AspNetCore.AgentHostExtensions.MapDefaultAgentEndpoints(Microsoft.AspNetCore.Routing.IEndpointRouteBuilder, System.String)"/> uses to decide whether to require
@@ -540,17 +559,35 @@ namespace Microsoft.Agents.Hosting.AspNetCore
         }
 
         /// <summary>
-        /// Indicates whether agent authorization was configured via
+        /// Indicates whether agent authorization is enabled via
         /// <see cref="Microsoft.Agents.Hosting.AspNetCore.AgentHostExtensions.AddAgentAuthorization(Microsoft.Extensions.Hosting.IHostApplicationBuilder, System.Action{Microsoft.Extensions.Hosting.IHostApplicationBuilder}, System.Boolean?)"/>.
         /// </summary>
         /// <param name="services">The application's service provider (e.g. <c>app.Services</c>).</param>
         /// <returns>
-        /// <see langword="true"/> if <c>AddAgentAuthorization</c> enabled authorization; otherwise <see langword="false"/>.
+        /// <see langword="true"/> if authorization is enabled; <see langword="false"/> if anonymous access
+        /// was explicitly enabled. Manually registered authentication services are also supported.
         /// </returns>
+        /// <exception cref="System.InvalidOperationException">Authentication is required but has not been configured.</exception>
         public static bool IsAgentAuthorizationConfigured(this IServiceProvider services)
         {
             ArgumentNullException.ThrowIfNull(services);
-            return services.GetService<AgentAuthConfigured>() != null;
+            var configured = services.GetService<AgentAuthConfigured>();
+            if (configured != null)
+            {
+                return configured.Enabled;
+            }
+
+            if (!AgentAuthConfigured.IsRequired(services))
+            {
+                return false;
+            }
+
+            if (services.GetService<IAuthenticationSchemeProvider>() == null)
+            {
+                throw new InvalidOperationException(AgentAuthConfigured.ConfigurationHelp);
+            }
+
+            return true;
         }
 
         /// <summary>
@@ -566,8 +603,10 @@ namespace Microsoft.Agents.Hosting.AspNetCore
         /// </returns>
         /// <remarks>
         /// <para>
-        /// Authorization is automatically required if <see cref="Microsoft.Agents.Hosting.AspNetCore.AgentHostExtensions.AddAgentAuthorization(Microsoft.Extensions.Hosting.IHostApplicationBuilder, System.Action{Microsoft.Extensions.Hosting.IHostApplicationBuilder}, System.Boolean?)"/> was called
-        /// during service configuration. Otherwise, endpoints allow anonymous access.
+        /// Authorization is required unless anonymous access was explicitly enabled through
+        /// <c>AGENTSSDK_ALLOW_ANONYMOUS</c> or the override on
+        /// <see cref="Microsoft.Agents.Hosting.AspNetCore.AgentHostExtensions.AddAgentAuthorization(Microsoft.Extensions.Hosting.IHostApplicationBuilder, System.Action{Microsoft.Extensions.Hosting.IHostApplicationBuilder}, System.Boolean?)"/>.
+        /// Missing authentication registration is a configuration error, not permission for anonymous access.
         /// </para>
         /// <para>This is equivalent to calling:</para>
         /// <code>

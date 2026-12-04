@@ -1,4 +1,4 @@
-﻿// Copyright (c) Microsoft Corporation. All rights reserved.
+// Copyright (c) Microsoft Corporation. All rights reserved.
 // Licensed under the MIT License.
 
 using Microsoft.Agents.Builder;
@@ -83,13 +83,13 @@ namespace Microsoft.Agents.Client
 
             // We can't use the incoming ClaimsIdentity to send to the Adapter.
             // Perhaps a better way to do this, but what ChannelServiceAdapterBase does in ContinueConversation.
-            var hostClaimsIdentity = AgentClaims.AllowAnonymous(claimsIdentity) 
+            var hostClaimsIdentity = AgentClaims.AllowAnonymous(claimsIdentity)
                 ? new ClaimsIdentity()
                 : new ClaimsIdentity(
                 [
                     new(AuthenticationConstants.AudienceClaim, _channelHost.HostClientId),
                     new(AuthenticationConstants.AppIdClaim, _channelHost.HostClientId),
-                ]);
+                ], nameof(AdapterChannelResponseHandler));
 
             await _adapter.ProcessActivityAsync(hostClaimsIdentity, eventActivity, _agent.OnTurnAsync, cancellationToken);
 

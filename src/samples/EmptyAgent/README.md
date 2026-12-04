@@ -75,7 +75,7 @@ This Agent Sample is intended to introduce you the basic operation of the Micros
 
       1. On the Azure Bot, select **Settings**, then **Configuration**, and update the **Messaging endpoint** to `{tunnel-url}/api/messages`
 
-      1. Start the Agent in Visual Studio
+      1. Start the Agent in Visual Studio using the `EmptyAgent-AzureBot` launch profile.
 
    1. Deploy Agent code to Azure
       1. VS Publish works well for this.  But any tools used to deploy a web application will also work.
@@ -104,18 +104,20 @@ This Agent Sample is intended to introduce you the basic operation of the Micros
 
 1. After a short period of time, the agent shows up in Microsoft Teams and Microsoft 365 Copilot.
 
-## Enabling JWT token validation
-1. By default, the AspNet token validation is disabled in order to support local debugging.
-1. Enable by updating appsettings
-   ```json
-   "TokenValidation": {
-     "Enabled": false,
-     "Audiences": [
-       "{{ClientId}}" // this is the Client ID used for the Azure Bot
-     ],
-     "TenantId": "{{TenantId}}"
-   },
-   ```
+## Authentication during local testing
+
+Authentication is required by default in every environment, including `Development`.
+The `EmptyAgent` launch profile explicitly sets `AGENTSSDK_ALLOW_ANONYMOUS=true` for local
+anonymous Agents Playground testing. Anonymous requests cannot acquire channel credentials.
+
+For Azure Bot Service, WebChat, or Teams, configure `TokenValidation:Audiences` and
+`TokenValidation:TenantId`, then select the `EmptyAgent-AzureBot` launch profile. This profile
+keeps `ASPNETCORE_ENVIRONMENT=Development` but sets `AGENTSSDK_ALLOW_ANONYMOUS=false`.
+Both profiles use the same `/api/messages` endpoint.
+
+Normal published execution does not read `launchSettings.json`; do not enable anonymous access
+in deployment settings. Without an explicit opt-in, an anonymous Playground request receives
+HTTP 401 with local-testing guidance.
 
 ## Further reading
 To learn more about building Agents, see our [Microsoft 365 Agents SDK](https://github.com/microsoft/agents) repo.

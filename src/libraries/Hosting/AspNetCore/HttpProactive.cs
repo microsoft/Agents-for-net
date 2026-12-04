@@ -27,6 +27,7 @@ namespace Microsoft.Agents.Hosting.AspNetCore
             using (logger.BeginScope("Proactive request `{Request}` with agent '{Agent}'", "SendActivityWithConversationIdAsync", typeof(TAgent).Name))
             {
                 await Execute<TAgent>(
+                    httpRequest,
                     httpResponse,
                     async () =>
                     {
@@ -50,6 +51,7 @@ namespace Microsoft.Agents.Hosting.AspNetCore
             using (logger.BeginScope("Proactive request `{Request}` with agent '{Agent}'", "SendActivityWithConversationAsync", typeof(TAgent).Name))
             {
                 await Execute<TAgent>(
+                    httpRequest,
                     httpResponse,
                     async () =>
                     {
@@ -71,6 +73,7 @@ namespace Microsoft.Agents.Hosting.AspNetCore
             using (logger.BeginScope("Proactive request `{Request}` with agent '{Agent}' using `{Route}`", "ContinueConversationWithConversationIdAsync", typeof(TAgent).Name, continueRoute.ToString()))
             {
                 await Execute<TAgent>(
+                    httpRequest,
                     httpResponse,
                     async () =>
                     {
@@ -107,6 +110,7 @@ namespace Microsoft.Agents.Hosting.AspNetCore
             using (logger.BeginScope("Proactive request `{Request}` with agent '{Agent}' using `{Route}`", "ContinueConversationWithConversationAsync", typeof(TAgent).Name, continueRoute.ToString()))
             {
                 await Execute<TAgent>(
+                    httpRequest,
                     httpResponse,
                     async () =>
                     {
@@ -145,6 +149,7 @@ namespace Microsoft.Agents.Hosting.AspNetCore
             using (logger.BeginScope("Proactive request `{Request}` with agent '{Agent}' using `{Route}`", "CreateConversationAsync", typeof(TAgent).Name, continueRoute.ToString()))
             {
                 await Execute<TAgent>(
+                    httpRequest,
                     httpResponse,
                     async () =>
                     {
@@ -210,8 +215,17 @@ namespace Microsoft.Agents.Hosting.AspNetCore
             }
         }
 
-        private static async Task Execute<TAgent>(HttpResponse httpResponse, Func<Task<Result>> action, ILogger<HttpProactive> logger, CancellationToken cancellationToken) where TAgent : AgentApplication
+        private static async Task Execute<TAgent>(HttpRequest httpRequest, HttpResponse httpResponse, Func<Task<Result>> action, ILogger<HttpProactive> logger, CancellationToken cancellationToken) where TAgent : AgentApplication
         {
+            if (httpRequest.HttpContext.User?.Identity?.IsAuthenticated != true)
+            {
+                httpResponse.StatusCode = StatusCodes.Status401Unauthorized;
+                httpResponse.Headers.WWWAuthenticate = "Bearer";
+                Log.Error(logger, "Proactive HTTP requests require authentication before stored or body-supplied conversation credentials can be used.");
+                await httpResponse.WriteAsJsonAsync(new { error = "Proactive HTTP requests require authentication." }, cancellationToken).ConfigureAwait(false);
+                return;
+            }
+
             try
             {
                 var result = await action().ConfigureAwait(false);
