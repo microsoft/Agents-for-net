@@ -25,6 +25,23 @@ namespace Microsoft.Agents.SampleTest;
 
 public class TeamsConversationValidationTests
 {
+    [Theory]
+    [InlineData("text/html")]
+    [InlineData("TEXT/HTML; charset=utf-8")]
+    public async Task HtmlOnlyAttachments_SendWelcomeCard(string contentType)
+    {
+        var responses = new List<IActivity>();
+        using var context = new TurnContext(CreateAdapter(responses).Object, CreateActivity("hi", Channels.Msteams));
+        var html = new Attachment { ContentType = contentType, Content = "<p>hi</p>" };
+        context.Activity.Attachments = [html];
+
+        await TeamsConversationAgent.SendWelcomeCardAsync(new TeamsTurnContext(context), new TurnState(), CancellationToken.None);
+
+        var reply = Assert.Single(responses);
+        Assert.Equal(HeroCard.ContentType, Assert.Single(reply.Attachments).ContentType);
+        Assert.Same(html, Assert.Single(context.Activity.Attachments));
+    }
+
     [Fact]
     public async Task Attachments_ReportDownloadedBytesWithoutExposingLocators()
     {

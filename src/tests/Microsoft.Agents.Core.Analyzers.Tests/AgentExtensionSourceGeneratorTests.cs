@@ -50,8 +50,8 @@ namespace Microsoft.Agents.Core.Analyzers.Tests
             """;
 
         // Two extensions whose type names use the "AgentExtension" suffix, so property names
-        // derive to "Teams" and "Slack" — mirrors the real [TeamsExtension] + future [SlackExtension]
-        // scenario.  Used across all multiple-attribute focused tests below.
+        // derive to "TeamsExtension" and "SlackExtension" — mirrors the real [TeamsExtension] + future
+        // [SlackExtension] scenario.  Used across all multiple-attribute focused tests below.
         private const string TwoExtensionsSource = """
             namespace MyApp
             {
