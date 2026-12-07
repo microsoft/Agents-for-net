@@ -859,11 +859,13 @@ public partial class TeamsPlanTests
         Assert.Single(environment.Requests);
     }
 
-    [Fact]
-    public async Task ReplyChainTransport_ObservesNativeUserStopWithoutFurtherSends()
+    [Theory]
+    [InlineData("The plan has been stopped by the user.")]
+    [InlineData("The user stopped this plan. It can no longer be updated or completed.")]
+    public async Task ReplyChainTransport_ObservesNativeUserStopWithoutFurtherSends(string message)
     {
         using var environment = new PlanEnvironment(_ => Response(HttpStatusCode.Conflict,
-            """{"error":{"code":"PlanConflict","message":"The plan has been stopped by the user."}}"""));
+            $$$"""{"error":{"code":"PlanConflict","message":"{{{message}}}"}}"""));
         var plan = new TeamsPlan(environment.Context, new PlanOptions
         {
             ConversationId = "conversation",

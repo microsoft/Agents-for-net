@@ -351,7 +351,8 @@ public sealed partial class TeamsPlan
 
         // The channel exposes text, not a typed stop reason. Unrecognized conflicts remain conflicts.
         message = message?.Trim().TrimEnd('.');
-        var userStopped = string.Equals(message, "The plan has been stopped by the user", StringComparison.OrdinalIgnoreCase)
+        var userStopped = string.Equals(message, "The user stopped this plan. It can no longer be updated or completed", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(message, "The plan has been stopped by the user", StringComparison.OrdinalIgnoreCase)
             || string.Equals(message, "The plan was stopped by the user", StringComparison.OrdinalIgnoreCase);
         TerminalReason = userStopped ? TeamsPlanTerminalReason.UserStopped : TeamsPlanTerminalReason.Conflict;
         TerminalError = exception;

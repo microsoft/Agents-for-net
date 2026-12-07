@@ -68,6 +68,216 @@ public class StreamingResponseLifecycleTests
         Assert.False(lifecycle.HasPendingFinalization);
     }
 
+    [Theory]
+    [InlineData(Channels.Msteams)]
+    [InlineData(Channels.Directline)]
+    public async Task NoAnswerEnding_WaitsForAnInformativeAcknowledgementBeforeDeleting(string channel)
+    {
+        var pending = new TaskCompletionSource<ResourceResponse[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var sent = new ConcurrentQueue<IActivity>();
+        var deleted = new ConcurrentQueue<string>();
+        var adapter = CreateAdapter();
+        adapter.Setup(value => value.SendActivitiesAsync(
+            It.IsAny<ITurnContext>(), It.IsAny<IActivity[]>(), It.IsAny<CancellationToken>()))
+            .Returns<ITurnContext, IActivity[], CancellationToken>((_, activities, _) =>
+            {
+                foreach (var activity in activities)
+                {
+                    sent.Enqueue(activity.Clone());
+                }
+                return pending.Task;
+            });
+        adapter.Setup(value => value.DeleteActivityAsync(
+            It.IsAny<ITurnContext>(), It.IsAny<ConversationReference>(), It.IsAny<CancellationToken>()))
+            .Callback<ITurnContext, ConversationReference, CancellationToken>((_, reference, token) =>
+            {
+                token.ThrowIfCancellationRequested();
+                deleted.Enqueue(reference.ActivityId);
+            })
+            .Returns(Task.CompletedTask);
+        using var context = CreateContext(channel, adapter);
+        var deleteHooks = 0;
+        context.OnDeleteActivity(async (_, _, next) =>
+        {
+            deleteHooks++;
+            await next();
+        });
+        var response = context.StreamingResponse;
+        var lifecycle = Assert.IsAssignableFrom<IStreamingResponseLifecycle>(response);
+        StreamingResponseFinalizationContext ended = null;
+        lifecycle.RegisterFinalizer((finalization, _) =>
+        {
+            ended = finalization;
+            return Task.CompletedTask;
+        });
+        response.EndStreamTimeout = 0;
+        var informative = response.QueueInformativeUpdateAsync("Thinking...");
+        var ending = response.EndStreamAsync();
+        try
+        {
+            Assert.False(ending.IsCompleted);
+            Assert.Empty(deleted);
+        }
+        finally
+        {
+            pending.TrySetResult([new ResourceResponse("late-acknowledgement")]);
+            await Task.WhenAll(informative, ending).WaitAsync(TimeSpan.FromSeconds(5), TimeProvider.System);
+        }
+
+        Assert.Equal("late-acknowledgement", Assert.Single(deleted));
+        Assert.Equal(1, deleteHooks);
+        Assert.Equal(ActivityTypes.Typing, Assert.Single(sent).Type);
+        Assert.NotNull(ended);
+        Assert.Null(ended.FinalActivity);
+        Assert.Equal(StreamingResponseDeliveryStatus.NotSent, lifecycle.FinalDelivery.Status);
+        Assert.False(response.IsStreamStarted());
+        Assert.Equal(StreamingResponseResult.AlreadyEnded, await response.EndStreamAsync());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task NoAnswerEnding_DeleteFailureDoesNotMaskTheFinalizerFailureOrRepeatCleanup(bool finalizerFails)
+    {
+        var finalizerError = new InvalidOperationException("Feature termination failed.");
+        var deleteError = new IOException("Delete failed.");
+        var deleted = new ConcurrentQueue<string>();
+        var adapter = CreateAdapter();
+        adapter.Setup(value => value.DeleteActivityAsync(
+            It.IsAny<ITurnContext>(), It.IsAny<ConversationReference>(), It.IsAny<CancellationToken>()))
+            .Callback<ITurnContext, ConversationReference, CancellationToken>((_, reference, _) => deleted.Enqueue(reference.ActivityId))
+            .ThrowsAsync(deleteError);
+        using var context = CreateContext(Channels.Msteams, adapter);
+        var response = context.StreamingResponse;
+        response.Interval = int.MaxValue;
+        response.EndStreamTimeout = 0;
+        var lifecycle = Assert.IsAssignableFrom<IStreamingResponseLifecycle>(response);
+        var finalizations = 0;
+        lifecycle.RegisterFinalizer((_, _) =>
+        {
+            finalizations++;
+            return finalizerFails ? Task.FromException(finalizerError) : Task.CompletedTask;
+        });
+        await response.QueueInformativeUpdateAsync("Thinking...");
+
+        var failure = await Record.ExceptionAsync(() => response.EndStreamAsync());
+
+        Assert.Same(finalizerFails ? (Exception)finalizerError : deleteError, failure);
+        Assert.Equal("stream-id", Assert.Single(deleted));
+        Assert.False(lifecycle.HasPendingFinalization);
+        Assert.False(response.IsStreamStarted());
+        Assert.Equal(StreamingResponseResult.AlreadyEnded, await response.EndStreamAsync());
+        Assert.Single(deleted);
+        Assert.Equal(1, finalizations);
+    }
+
+    [Theory]
+    [InlineData(false, StreamingResponseEndReason.Faulted, StreamingResponseResult.Error)]
+    [InlineData(true, StreamingResponseEndReason.Completed, StreamingResponseResult.NotStarted)]
+    public async Task NoAnswerEnding_ObservesLateSendFailuresWithoutInventingADeletionTarget(
+        bool timeout, StreamingResponseEndReason reason, StreamingResponseResult result)
+    {
+        Exception original = timeout
+            ? new ErrorResponseException("Stream expired.")
+            {
+                StatusCode = 403,
+                Body = new ErrorResponse(new Error
+                {
+                    Code = "ContentStreamNotAllowed",
+                    Message = "Content stream finished due to exceeded streaming time."
+                })
+            }
+            : new IOException("Informative send failed.");
+        var pending = new TaskCompletionSource<ResourceResponse[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var deleted = new ConcurrentQueue<string>();
+        var adapter = CreateAdapter();
+        adapter.Setup(value => value.SendActivitiesAsync(
+            It.IsAny<ITurnContext>(), It.IsAny<IActivity[]>(), It.IsAny<CancellationToken>()))
+            .Returns(pending.Task);
+        adapter.Setup(value => value.DeleteActivityAsync(
+            It.IsAny<ITurnContext>(), It.IsAny<ConversationReference>(), It.IsAny<CancellationToken>()))
+            .Callback<ITurnContext, ConversationReference, CancellationToken>((_, reference, _) => deleted.Enqueue(reference.ActivityId))
+            .Returns(Task.CompletedTask);
+        using var context = CreateContext(Channels.Directline, adapter);
+        var response = context.StreamingResponse;
+        var lifecycle = Assert.IsAssignableFrom<IStreamingResponseLifecycle>(response);
+        StreamingResponseFinalizationContext ended = null;
+        lifecycle.RegisterFinalizer((finalization, _) =>
+        {
+            ended = finalization;
+            return Task.CompletedTask;
+        });
+        var informative = response.QueueInformativeUpdateAsync("Thinking...");
+        var ending = response.EndStreamAsync();
+
+        pending.SetException(original);
+        await Task.WhenAll(informative, ending).WaitAsync(TimeSpan.FromSeconds(5), TimeProvider.System);
+
+        Assert.Equal(result, await ending);
+        Assert.Equal(reason, ended.Reason);
+        Assert.Same(timeout ? null : original, ended.Error);
+        Assert.Empty(deleted);
+    }
+
+    [Fact]
+    public async Task NoAnswerEnding_ResetWaitsForDeletionBeforePreparingAReplacement()
+    {
+        var deletion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var sent = new ConcurrentQueue<IActivity>();
+        var deleted = new ConcurrentQueue<string>();
+        var sends = 0;
+        var adapter = CreateAdapter();
+        adapter.Setup(value => value.SendActivitiesAsync(
+            It.IsAny<ITurnContext>(), It.IsAny<IActivity[]>(), It.IsAny<CancellationToken>()))
+            .Returns<ITurnContext, IActivity[], CancellationToken>((_, activities, _) =>
+            {
+                foreach (var activity in activities)
+                {
+                    sent.Enqueue(activity.Clone());
+                }
+                return Task.FromResult(new[] { new ResourceResponse(
+                    Interlocked.Increment(ref sends) == 1 ? "old-stream" : "replacement-stream") });
+            });
+        adapter.Setup(value => value.DeleteActivityAsync(
+            It.IsAny<ITurnContext>(), It.IsAny<ConversationReference>(), It.IsAny<CancellationToken>()))
+            .Callback<ITurnContext, ConversationReference, CancellationToken>((_, reference, _) => deleted.Enqueue(reference.ActivityId))
+            .Returns(deletion.Task);
+        using var context = CreateContext(Channels.Msteams, adapter);
+        var response = context.StreamingResponse;
+        response.Interval = int.MaxValue;
+        response.EndStreamTimeout = 0;
+        var finalizations = 0;
+        Assert.IsAssignableFrom<IStreamingResponseLifecycle>(response).RegisterFinalizer((_, _) =>
+        {
+            finalizations++;
+            return Task.CompletedTask;
+        });
+        await response.QueueInformativeUpdateAsync("Thinking...");
+
+        var ending = response.EndStreamAsync();
+        var reset = response.ResetAsync();
+        try
+        {
+            Assert.False(reset.IsCompleted);
+            Assert.Throws<InvalidOperationException>(() => response.QueueTextChunk("Too early."));
+        }
+        finally
+        {
+            deletion.TrySetResult(true);
+            await Task.WhenAll(ending, reset).WaitAsync(TimeSpan.FromSeconds(5), TimeProvider.System);
+        }
+        response.Interval = 1;
+        response.EndStreamTimeout = 5000;
+        response.QueueTextChunk("Fresh answer.");
+        Assert.Equal(StreamingResponseResult.Success, await response.EndStreamAsync());
+
+        Assert.Equal("old-stream", Assert.Single(deleted));
+        var final = Assert.Single(sent, activity => activity.Type == ActivityTypes.Message);
+        Assert.Equal("Fresh answer.", final.Text);
+        Assert.Equal("replacement-stream", final.GetStreamingEntity().StreamId);
+        Assert.Equal(1, finalizations);
+    }
+
     [Fact]
     public async Task Finalizer_DoesNotInventAnAnswerAfterTheExplicitFinalPayloadWasCleared()
     {

@@ -3,6 +3,7 @@
 
 using Microsoft.Agents.Core;
 using Microsoft.Agents.Core.Models;
+using Microsoft.Extensions.Logging;
 using System;
 using System.Linq;
 using System.Threading;
@@ -25,6 +26,8 @@ internal partial class StreamingResponse : IStreamingResponseLifecycle
         internal bool Finalized;
         internal bool Ending;
         internal bool Discarding;
+        internal bool InformativeOnlyEnding;
+        internal TaskCompletionSource<bool> InformativeEndingCompleted;
         internal bool HasAnswerContent;
         internal bool StreamSendAttempted;
         internal string AcknowledgedStreamId;
@@ -160,6 +163,10 @@ internal partial class StreamingResponse : IStreamingResponseLifecycle
                 return StreamingResponseResult.AlreadyEnded;
             }
             sequence.Ending = true;
+            if (sequence.Finalizer != null && !sequence.HasAnswerContent)
+            {
+                sequence.InformativeEndingCompleted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            }
         }
         try
         {
@@ -170,6 +177,7 @@ internal partial class StreamingResponse : IStreamingResponseLifecycle
             lock (this)
             {
                 sequence.Ending = false;
+                sequence.InformativeEndingCompleted?.TrySetResult(true);
             }
         }
     }
@@ -180,6 +188,7 @@ internal partial class StreamingResponse : IStreamingResponseLifecycle
     private async Task<StreamingResponseResult> EndWithFinalizerAsync(ResponseSequence sequence, CancellationToken cancellationToken)
     {
         bool started;
+        Task drained = Task.CompletedTask;
         lock (this)
         {
             if (_ended || !ReferenceEquals(sequence, _streamLifetime))
@@ -192,10 +201,21 @@ internal partial class StreamingResponse : IStreamingResponseLifecycle
             {
                 sequence.Failure ??= new OperationCanceledException(cancellationToken);
             }
+            if (!sequence.HasAnswerContent && FinalMessage == null && string.IsNullOrEmpty(Message) && Attachments?.Count is not > 0)
+            {
+                // Fence late informative sends before waiting for their actual deletion target.
+                sequence.InformativeOnlyEnding = true;
+                StopStream();
+                _queue.Clear();
+                _messageUpdated = false;
+                _queueEmpty.Set();
+                drained = sequence.InFlight == 0 ? Task.CompletedTask : sequence.Drained.Task;
+            }
         }
 
+        await drained.ConfigureAwait(false);
         var result = IsStreamingChannel && !started ? StreamingResponseResult.NotStarted : StreamingResponseResult.Success;
-        if (started && !_canceled && !_queueEmpty.WaitOne(EndStreamTimeout))
+        if (!sequence.InformativeOnlyEnding && started && !_canceled && !_queueEmpty.WaitOne(EndStreamTimeout))
         {
             result = StreamingResponseResult.Timeout;
         }
@@ -260,12 +280,37 @@ internal partial class StreamingResponse : IStreamingResponseLifecycle
             }
         }
 
-        // A non-success policy may need to close its feature after request cancellation.
-        // Never drop a live delivery token for an outcome that was still classified as normal.
-        await FinalizeSequenceAsync(sequence, activity, reason,
-            reason is StreamingResponseEndReason.Cancelled or StreamingResponseEndReason.Faulted
-                ? CancellationToken.None
-                : cancellationToken).ConfigureAwait(false);
+        Exception failure = null;
+        try
+        {
+            // A non-success policy may need to close its feature after request cancellation.
+            // Never drop a live delivery token for an outcome that was still classified as normal.
+            await FinalizeSequenceAsync(sequence, activity, reason,
+                reason is StreamingResponseEndReason.Cancelled or StreamingResponseEndReason.Faulted
+                    ? CancellationToken.None
+                    : cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception)
+        {
+            failure = exception;
+            throw;
+        }
+        finally
+        {
+            if (sequence.InformativeOnlyEnding && !string.IsNullOrEmpty(sequence.AcknowledgedStreamId) &&
+                sequence.Finalization?.Delivery.Status == StreamingResponseDeliveryStatus.NotSent)
+            {
+                try
+                {
+                    // This is cleanup, not answer delivery; request cancellation must not leave typing dots open.
+                    await _context.DeleteActivityAsync(sequence.AcknowledgedStreamId, CancellationToken.None).ConfigureAwait(false);
+                }
+                catch (Exception cleanupError) when (failure != null || sequence.Failure != null)
+                {
+                    _context.Adapter?.Logger?.LogWarning(cleanupError, "Informative stream deletion failed while preserving the original response failure.");
+                }
+            }
+        }
         cancellationToken.ThrowIfCancellationRequested();
         return reason == StreamingResponseEndReason.Cancelled ? StreamingResponseResult.UserCancelled
             : reason == StreamingResponseEndReason.Faulted ? StreamingResponseResult.Error
@@ -313,7 +358,7 @@ internal partial class StreamingResponse : IStreamingResponseLifecycle
     {
         lock (this)
         {
-            if (!ReferenceEquals(sequence, _streamLifetime) || sequence.Discarding)
+            if (!ReferenceEquals(sequence, _streamLifetime) || sequence.Discarding || sequence.InformativeOnlyEnding)
             {
                 return false;
             }
@@ -345,29 +390,18 @@ internal partial class StreamingResponse : IStreamingResponseLifecycle
     private async Task<ResourceResponse> SendTrackedActivityAsync(
         IActivity activity, ResponseSequence sequence, CancellationToken cancellationToken)
     {
-        if (!BeginOperation(sequence))
+        var streaming = activity.GetStreamingEntity() != null;
+        sequence.StreamSendAttempted |= streaming;
+        var response = await _context.SendActivityAsync(activity, cancellationToken).ConfigureAwait(false);
+        lock (this)
         {
-            return null;
-        }
-        try
-        {
-            var streaming = activity.GetStreamingEntity() != null;
-            sequence.StreamSendAttempted |= streaming;
-            var response = await _context.SendActivityAsync(activity, cancellationToken).ConfigureAwait(false);
-            lock (this)
+            if (streaming && !string.IsNullOrEmpty(response?.Id))
             {
-                if (streaming && !string.IsNullOrEmpty(response?.Id))
-                {
-                    // This is the actual deletion target, unlike a channel's preassigned StreamId.
-                    sequence.AcknowledgedStreamId ??= response.Id;
-                }
+                // This is the actual deletion target, unlike a channel's preassigned StreamId.
+                sequence.AcknowledgedStreamId ??= response.Id;
             }
-            return response;
         }
-        finally
-        {
-            EndOperation(sequence);
-        }
+        return response;
     }
 
     /// <summary>

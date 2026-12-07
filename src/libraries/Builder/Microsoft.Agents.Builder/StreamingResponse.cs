@@ -82,6 +82,10 @@ namespace Microsoft.Agents.Builder
                     {
                         throw new InvalidOperationException("The response sequence is being discarded.");
                     }
+                    if (_streamLifetime.InformativeOnlyEnding)
+                    {
+                        throw Core.Errors.ExceptionHelper.GenerateException<InvalidOperationException>(ErrorHelper.StreamingResponseEnded, null);
+                    }
                     _finalMessage = value;
                     _streamLifetime.HasAnswerContent |= value != null;
                 }
@@ -223,6 +227,10 @@ namespace Microsoft.Agents.Builder
                 if (_streamLifetime.Discarding)
                 {
                     throw new InvalidOperationException("The response sequence is being discarded.");
+                }
+                if (_streamLifetime.InformativeOnlyEnding)
+                {
+                    throw Core.Errors.ExceptionHelper.GenerateException<InvalidOperationException>(ErrorHelper.StreamingResponseEnded, null);
                 }
                 _streamLifetime.HasAnswerContent = true;
                 Attachments ??= [];
@@ -697,6 +705,16 @@ namespace Microsoft.Agents.Builder
                 await EndStreamAsync(cancellationToken).ConfigureAwait(false);
             }
 
+            Task informativeEnding;
+            lock (this)
+            {
+                informativeEnding = _streamLifetime.InformativeEndingCompleted?.Task;
+            }
+            if (informativeEnding != null)
+            {
+                await informativeEnding.WaitAsync(Timeout.InfiniteTimeSpan, TimeProvider.System, cancellationToken).ConfigureAwait(false);
+            }
+
             lock (this)
             {
                 if (_streamLifetime.Discarding)
@@ -1018,7 +1036,7 @@ namespace Microsoft.Agents.Builder
         // Ordinary intermediate sends belong to an active timer. Deliberate final/timeout sequences
         // may outlive that timer, but must still belong to their original response lifetime.
         private bool IsCurrentSend(Timer timer, object streamLifetime) =>
-            !_streamLifetime.Discarding && (streamLifetime != null
+            !_streamLifetime.Discarding && !_streamLifetime.InformativeOnlyEnding && (streamLifetime != null
                 ? ReferenceEquals(streamLifetime, _streamLifetime)
                 : timer == null || ReferenceEquals(timer, _timer));
 
@@ -1050,6 +1068,10 @@ namespace Microsoft.Agents.Builder
                     }
                 }
 
+                if (!BeginOperation(sequence))
+                {
+                    return;
+                }
                 try
                 {
                     var response = await SendTrackedActivityAsync(activity, sequence, cancellationToken).ConfigureAwait(false);
@@ -1136,6 +1158,12 @@ namespace Microsoft.Agents.Builder
                     {
                         if (!IsCurrentSend(timer, streamLifetime))
                         {
+                            if (sequence.InformativeOnlyEnding && CanceledStream)
+                            {
+                                sequence.Failure ??= userCanceled
+                                    ? new OperationCanceledException("The response was cancelled.", ex)
+                                    : ex;
+                            }
                             return;
                         }
                         _streamTimedOut |= streamTimedOut;
@@ -1177,6 +1205,10 @@ namespace Microsoft.Agents.Builder
                         _canceled = CanceledStream;
                         _queueEmpty.Set();
                     }
+                }
+                finally
+                {
+                    EndOperation(sequence);
                 }
             }
         }

@@ -253,8 +253,29 @@ sequenceDiagram
         Feature->>Context: SendActivitiesAsync or UpdateActivityAsync
         Context-->>Feature: Acknowledgement or original failure
     end
+    opt Informative-only sequence with no answer attempt
+        Response->>Context: DeleteActivityAsync(acknowledged activity ID)
+        Context-->>Response: Deletion acknowledgement or failure
+    end
     Note over App,Feature: Feature-only/empty turns still finalize;<br/>cleanup cannot mask the original turn failure
 ```
+
+For an attached sequence containing only informative updates, normal ending,
+reset, and framework cleanup stop further stream sends, settle in-flight
+transport, run the attached policy, and delete the acknowledged stream activity
+through the normal turn-context delete pipeline. This also applies after a
+feature observes user Stop or the response faults or is cancelled. No final
+message or placeholder is manufactured, and answer delivery remains `NotSent`.
+The writer uses the actual acknowledgement, not a preassigned stream ID, and
+does not invent a deletion target when no acknowledgement exists.
+
+Automatic cleanup ends the current sequence; unlike successful discard, it does
+not prepare a fresh one. A concurrent reset waits for this cleanup before
+preparing its replacement. It leaves streams with answer content or a tracked
+answer attempt untouched. Cleanup uses a non-cancelled token so request
+cancellation does not leave an informative line open. A deletion failure
+propagates unless an existing response/finalization failure must be preserved,
+in which case it is logged. Repeated ending does not repeat the cleanup.
 
 Protocol-specific policies belong in the extension, not Builder. For example,
 MSTeams decides when to request Plan completion or Stop and strips `planInfo`

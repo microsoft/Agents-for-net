@@ -31,7 +31,7 @@ namespace Microsoft.Agents.Extensions.MSTeams.Tests;
 public partial class TeamsPlanTests
 {
     [Fact]
-    public async Task PlanAttachment_RetainsTheOriginalWriterAndExistingInformativeOutput()
+    public async Task PlanAttachment_RetainsTheOriginalWriterAndDeletesUnansweredInformativeOutput()
     {
         using var environment = new PlanEnvironment();
         var response = environment.Context.StreamingResponse;
@@ -46,7 +46,74 @@ public partial class TeamsPlanTests
         Assert.True(attached);
         Assert.Same(response, environment.Context.StreamingResponse);
         Assert.Equal(1, sendsAtAttachment);
-        Assert.Single(environment.Requests);
+        Assert.Single(environment.Requests, request => request.Method == HttpMethod.Post);
+        var deletion = Assert.Single(environment.Requests, request => request.Method == HttpMethod.Delete);
+        Assert.EndsWith("/activities/service-message", deletion.Uri.AbsolutePath, StringComparison.Ordinal);
+        Assert.False(plan.CompletionAcknowledged);
+        Assert.Equal(StreamingResponseDeliveryStatus.NotSent, plan.AnswerDelivery.Status);
+    }
+
+    [Theory]
+    [InlineData("end", TeamsPlanTerminalReason.Stopped)]
+    [InlineData("reset", TeamsPlanTerminalReason.Stopped)]
+    [InlineData("cleanup", TeamsPlanTerminalReason.Stopped)]
+    [InlineData("fault", TeamsPlanTerminalReason.Error)]
+    [InlineData("cancellation", TeamsPlanTerminalReason.Stopped)]
+    [InlineData("user-stop", TeamsPlanTerminalReason.UserStopped)]
+    public async Task AttachedPlan_NoAnswerEndingDeletesTheInformativeStream(string ending, TeamsPlanTerminalReason expected)
+    {
+        using var environment = new PlanEnvironment(request => PlanOperations([request]).Contains("continue")
+            ? Response(HttpStatusCode.Conflict,
+                """{"error":{"code":"PlanConflict","message":"The user stopped this plan. It can no longer be updated or completed."}}""")
+            : Response(HttpStatusCode.OK, """{"id":"service-message"}"""));
+        using var cancellation = new CancellationTokenSource();
+        var response = environment.Context.StreamingResponse;
+        TeamsPlan plan = null;
+        async Task HandleAsync()
+        {
+            await response.QueueInformativeUpdateAsync("Thinking...");
+            plan = response.AttachTeamsPlan(environment.Context);
+            await plan.StartAsync([NewStep()]);
+            plan.RequestCompletion();
+            if (ending == "fault")
+            {
+                response.SetFailure(new IOException("Work failed."));
+            }
+            else if (ending == "user-stop")
+            {
+                await Assert.ThrowsAsync<ErrorResponseException>(() => plan.UpdateAsync([NewStep()]));
+            }
+        }
+
+        if (ending == "cleanup")
+        {
+            var application = new AgentApplication(new AgentApplicationOptions((Microsoft.Agents.Storage.IStorage)null));
+            application.OnActivity(ActivityTypes.Message, async (_, _, _) => await HandleAsync());
+            await application.OnTurnAsync(environment.Context, CancellationToken.None);
+        }
+        else
+        {
+            await HandleAsync();
+            if (ending == "reset")
+            {
+                await response.ResetAsync();
+            }
+            else if (ending == "cancellation")
+            {
+                cancellation.Cancel();
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => response.EndStreamAsync(cancellation.Token));
+            }
+            else
+            {
+                await response.EndStreamAsync();
+            }
+        }
+        await response.EndStreamAsync();
+
+        var deletion = Assert.Single(environment.Requests, request => request.Method == HttpMethod.Delete);
+        Assert.EndsWith("/activities/service-message", deletion.Uri.AbsolutePath, StringComparison.Ordinal);
+        Assert.DoesNotContain(environment.Requests, IsMessagePost);
+        Assert.Equal(expected, plan.TerminalReason);
         Assert.False(plan.CompletionAcknowledged);
         Assert.Equal(StreamingResponseDeliveryStatus.NotSent, plan.AnswerDelivery.Status);
     }
@@ -469,6 +536,7 @@ public partial class TeamsPlanTests
         Assert.Equal("Partial answer.", final.Text);
         Assert.Equal(StreamResults.Error, final.GetStreamingEntity().StreamResult);
         Assert.DoesNotContain(final.Entities, entity => entity.Type == "planInfo");
+        Assert.DoesNotContain(environment.Requests, request => request.Method == HttpMethod.Delete);
         Assert.Equal(new[] { "start", cancelled ? "stop" : "error" }, PlanOperations(environment.Requests));
         Assert.False(plan.CompletionAcknowledged);
     }
@@ -685,7 +753,9 @@ public partial class TeamsPlanTests
     }
 
     [Theory]
+    [InlineData("The user stopped this plan. It can no longer be updated or completed.", TeamsPlanTerminalReason.UserStopped, true)]
     [InlineData("The plan has been stopped by the user.", TeamsPlanTerminalReason.UserStopped, true)]
+    [InlineData("The plan was stopped by the user.", TeamsPlanTerminalReason.UserStopped, true)]
     [InlineData("Already completed.", TeamsPlanTerminalReason.Conflict, false)]
     [InlineData("Plan stopped.", TeamsPlanTerminalReason.Conflict, false)]
     public async Task AttachedPlan_OnlyExplicitUserStopConflictsCancelApplicationWork(

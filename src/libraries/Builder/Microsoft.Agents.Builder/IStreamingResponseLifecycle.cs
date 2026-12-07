@@ -27,6 +27,12 @@ namespace Microsoft.Agents.Builder;
 /// ending, reset, and framework cleanup must invoke it even when no text or final activity exists.
 /// Reset and successful discard remove the registration; competing final-delivery owners are rejected.
 /// </para>
+/// <para>
+/// When an attached SDK writer ends an informative-only sequence without attempting an answer,
+/// it deletes the acknowledged stream activity through the normal turn-context pipeline after
+/// finalization, including faulted and cancelled endings. It sends no placeholder and does not
+/// prepare a fresh sequence. Streams containing answer content are not deleted by this cleanup.
+/// </para>
 /// </remarks>
 public interface IStreamingResponseLifecycle
 {
