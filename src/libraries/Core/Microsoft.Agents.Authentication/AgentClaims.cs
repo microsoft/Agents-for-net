@@ -1,4 +1,4 @@
-﻿// Copyright (c) Microsoft Corporation. All rights reserved.
+// Copyright (c) Microsoft Corporation. All rights reserved.
 // Licensed under the MIT License.
 
 using Microsoft.Agents.Core;
@@ -268,7 +268,7 @@ namespace Microsoft.Agents.Authentication
             }
 
             var audience = claimsList.FirstOrDefault(claim => claim.Type == AuthenticationConstants.AudienceClaim)?.Value;
-            if (string.IsNullOrWhiteSpace(audience) 
+            if (string.IsNullOrWhiteSpace(audience)
                 || AuthenticationConstants.BotFrameworkTokenIssuer.Equals(audience, StringComparison.OrdinalIgnoreCase)
                 || AuthenticationConstants.GovBotFrameworkTokenIssuer.Equals(audience, StringComparison.OrdinalIgnoreCase))
             {
@@ -447,12 +447,13 @@ namespace Microsoft.Agents.Authentication
         /// <returns>True if anonymous access is allowed, otherwise false.</returns>
         public static bool AllowAnonymous(ClaimsIdentity identity)
         {
-            return identity != null && !identity.IsAuthenticated && !identity.Claims.Any();
+            return identity == null || !identity.IsAuthenticated;
         }
 
         /// <summary>
-        /// Creates an ingress Agent ClaimsIdentity.
+        /// Creates a trusted identity for SDK-initiated outbound operations.
         /// </summary>
+        /// <remarks>This method does not validate inbound credentials and must not be used to authenticate request-derived claims.</remarks>
         /// <param name="audience">The aud of the claim.  Typically the ClientId of the Agent.</param>
         /// <param name="anonymous"></param>
         /// <param name="appId">The appId of the sender. Not supplying the appId will work correctly against Azure Bot Service, but not to another Agent.</param>
@@ -474,7 +475,10 @@ namespace Microsoft.Agents.Authentication
                 claims = claims.Append(new(AuthenticationConstants.AppIdClaim, appId));
             }
 
-            return new ClaimsIdentity(claims);
+            // COMPAT(next-major): Proactive and legacy skill APIs select outbound credentials using a configured app ID.
+            // Keep this server-created identity trusted; separating outbound credential selection from inbound identity
+            // validation requires migrating those callers and persisted conversation contracts.
+            return new ClaimsIdentity(claims, nameof(AgentClaims));
         }
     }
 }

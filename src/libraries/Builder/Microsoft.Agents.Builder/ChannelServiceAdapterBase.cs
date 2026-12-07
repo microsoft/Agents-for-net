@@ -66,7 +66,7 @@ namespace Microsoft.Agents.Builder
         protected IOutboundHostValidator HostValidator { get; }
 
         /// <summary>
-        /// Gets or sets whether proactive operations may use an empty, unauthenticated identity.
+        /// Gets or sets whether proactive operations may use an unauthenticated identity.
         /// </summary>
         /// <remarks>
         /// Defaults to <see langword="false"/>. Anonymous proactive delivery also requires an enabled
@@ -362,6 +362,7 @@ namespace Microsoft.Agents.Builder
         /// <inheritdoc/>
         public override async Task<InvokeResponse> ProcessActivityAsync(ClaimsIdentity claimsIdentity, IActivity activity, AgentCallbackHandler callback, CancellationToken cancellationToken)
         {
+            claimsIdentity ??= new ClaimsIdentity();
             if (Logger.IsEnabled(LogLevel.Debug))
             {
                 ChannelServiceAdapterLog.LogProcessActivity(Logger, activity.RequestId, callback.Target?.ToString() ?? callback.Method.Name, ProtocolJsonSerializer.ToJson(activity));
@@ -376,7 +377,6 @@ namespace Microsoft.Agents.Builder
                 //activity.CallerId = ???
             }
 
-            // If auth is disabled, and we don't have any
             bool useAnonymousAuthCallback = AgentClaims.AllowAnonymous(claimsIdentity);
             if (useAnonymousAuthCallback)
             {
