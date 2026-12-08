@@ -92,6 +92,7 @@ namespace Microsoft.Agents.Builder
             {
                 if (turnContext.Activity.IsConnectorUser())
                 {
+                    RequireAuthenticatedIdentity(turnContext.Identity);
                     // MCS Connector 
                     return CreateConnectorUserClientAsync(turnContext, cancellationToken);
                 }
@@ -117,6 +118,10 @@ namespace Microsoft.Agents.Builder
             var appId = claimsIdentity.GetIncomingAudience() ?? Guid.Empty.ToString();
 
             var anon = useAnonymous.HasValue ? (bool)useAnonymous : AgentClaims.AllowAnonymous(claimsIdentity);
+            if (!anon)
+            {
+                RequireAuthenticatedIdentity(claimsIdentity);
+            }
 
             return Task.FromResult<IUserTokenClient>(new RestUserTokenClient(
                 appId,
@@ -144,6 +149,10 @@ namespace Microsoft.Agents.Builder
         {
             AssertionHelpers.ThrowIfNull(claimsIdentity, nameof(claimsIdentity));
             AssertionHelpers.ThrowIfNullOrWhiteSpace(serviceUrl, nameof(serviceUrl));
+            if (!useAnonymous)
+            {
+                RequireAuthenticatedIdentity(claimsIdentity);
+            }
 
             return Task.FromResult<IConnectorClient>(new RestConnectorClient(
                 new Uri(serviceUrl),
@@ -177,6 +186,7 @@ namespace Microsoft.Agents.Builder
 
         private Task<IConnectorClient> CreateAgenticClientAsync(ITurnContext turnContext, CancellationToken cancellationToken)
         {
+            RequireAuthenticatedIdentity(turnContext.Identity);
             return Task.FromResult<IConnectorClient>(new RestConnectorClient(
                 new Uri(turnContext.Activity.ServiceUrl),
                 _httpClientFactory,
@@ -219,6 +229,14 @@ namespace Microsoft.Agents.Builder
                 },
                 typeof(RestChannelServiceClientFactory).FullName,
                 maxApxConversationIdLength: _iMaxApxConversationIdLength));
+        }
+
+        private static void RequireAuthenticatedIdentity(ClaimsIdentity identity)
+        {
+            if (AgentClaims.AllowAnonymous(identity))
+            {
+                throw new UnauthorizedAccessException("Channel credentials require an authenticated identity. Enable inbound authentication for Azure Bot Service; anonymous clients are only for credential-free channel operations.");
+            }
         }
     }
 }

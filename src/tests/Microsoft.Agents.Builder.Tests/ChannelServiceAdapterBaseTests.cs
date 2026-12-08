@@ -164,7 +164,7 @@ namespace Microsoft.Agents.Builder.Tests
             {
                 new Claim("aud", "MyBot"),
                 new Claim("appId", "MyBot")
-            });
+            }, "TestAuthentication");
 
             //Act
             await adapter.ContinueConversationAsync(claimsIdentity, _reference, ContinueCallback, default);
@@ -184,7 +184,7 @@ namespace Microsoft.Agents.Builder.Tests
             {
                 new Claim("aud", "MyBot"),
                 new Claim("appId", "MyBot")
-            });
+            }, "TestAuthentication");
 
             //Act
             await adapter.ContinueConversationAsync(claimsIdentity, _reference, "MyAudience", ContinueCallback, default);
@@ -220,7 +220,7 @@ namespace Microsoft.Agents.Builder.Tests
             {
                 new Claim("aud", "MyBot"),
                 new Claim("appId", "MyBot")
-            });
+            }, "TestAuthentication");
 
             //Act
             await adapter.ContinueConversationAsync(claimsIdentity, _activity, ContinueCallback, default);
@@ -240,7 +240,7 @@ namespace Microsoft.Agents.Builder.Tests
             {
                 new Claim("aud", "MyBot"),
                 new Claim("appId", "MyBot")
-            });
+            }, "TestAuthentication");
 
             //Act
             await adapter.ContinueConversationAsync(claimsIdentity, _activity, "MyAudience", ContinueCallback, default);
@@ -393,7 +393,7 @@ namespace Microsoft.Agents.Builder.Tests
             // Arrange
             _callbackInvoked = false;
             var adapter = new TestChannelAdapter(CreateMockChannelServiceClientFactory().Object);
-            var identity = new ClaimsIdentity(new[] { new Claim("aud", "MyBot") });
+            var identity = new ClaimsIdentity(new[] { new Claim("aud", "MyBot") }, "TestAuthentication");
 
             // Act
             await adapter.ProcessProactiveAsync(identity, _activity, audience: null, ContinueCallback, CancellationToken.None);
@@ -409,7 +409,7 @@ namespace Microsoft.Agents.Builder.Tests
             const string expectedAudience = "my-audience";
             var factory = CreateMockChannelServiceClientFactory();
             var adapter = new TestChannelAdapter(factory.Object);
-            var identity = new ClaimsIdentity(new[] { new Claim("aud", "MyBot") });
+            var identity = new ClaimsIdentity(new[] { new Claim("aud", "MyBot") }, "TestAuthentication");
 
             // Act
             await adapter.ProcessProactiveAsync(identity, _activity, expectedAudience, ContinueCallback, CancellationToken.None);

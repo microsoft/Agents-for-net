@@ -8,7 +8,8 @@
       "hotReloadEnabled": false,
       "applicationUrl": "https://localhost:3979;http://localhost:3978",
       "environmentVariables": {
-        "ASPNETCORE_ENVIRONMENT": "Development"
+        "ASPNETCORE_ENVIRONMENT": "Development",
+        "AGENTSSDK_ALLOW_ANONYMOUS": "true"
       }
     }
   }

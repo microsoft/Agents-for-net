@@ -7,6 +7,7 @@ using A2A;
 using A2AAgentSample::A2AAgent;
 using Microsoft.Agents.Builder.App.Proactive;
 using Microsoft.Agents.Core.Serialization;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
@@ -16,6 +17,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -23,7 +25,9 @@ using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
+using System.Security.Claims;
 using System.Text;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Channels;
@@ -33,6 +37,9 @@ namespace Microsoft.Agents.Samples.A2A.Tests;
 
 public class A2AProactiveSampleTests
 {
+    private const string ProactiveScheme = "ProactiveTest";
+    private const string ProactiveCredential = "test-proactive-token";
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -42,6 +49,7 @@ public class A2AProactiveSampleTests
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = Environments.Development });
         builder.Logging.ClearProviders();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.Configuration["AGENTSSDK_ALLOW_ANONYMOUS"] = "true";
         A2AAgentStartup.ConfigureBuilder(builder);
         await using var app = builder.Build();
         A2AAgentStartup.ConfigureApplication(app);
@@ -130,12 +138,20 @@ public class A2AProactiveSampleTests
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = Environments.Development });
         builder.Logging.ClearProviders();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.Configuration["AGENTSSDK_ALLOW_ANONYMOUS"] = "true";
         A2AAgentStartup.ConfigureBuilder(builder);
+        builder.Services.AddAuthentication(options =>
+        {
+            options.DefaultAuthenticateScheme = ProactiveScheme;
+            options.DefaultChallengeScheme = ProactiveScheme;
+        }).AddScheme<AuthenticationSchemeOptions, ProactiveAuthenticationHandler>(ProactiveScheme, _ => { });
         builder.Services.AddSingleton<IPushNotificationUrlValidator>(new LoopbackReceiverUrlValidator(callback));
         await using var app = builder.Build();
         A2AAgentStartup.ConfigureApplication(app);
         await app.StartAsync(ct);
         using var client = new HttpClient { BaseAddress = new Uri(Address(app)) };
+        using var proactiveClient = new HttpClient { BaseAddress = client.BaseAddress };
+        proactiveClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", ProactiveCredential);
 
         var request = new SendMessageRequest
         {
@@ -159,11 +175,23 @@ public class A2AProactiveSampleTests
         var agent = app.Services.GetRequiredService<MyAgent>();
         Assert.Equal(stored, await agent.Proactive.GetConversationAsync(taskId, ct) != null);
 
-        Task<HttpResponseMessage> TriggerAsync(int count) => stored
-            ? client.PostAsync($"/proactive/sendactivity/{taskId}",
+        Task<HttpResponseMessage> TriggerAsync(int count, HttpClient? sender = null) => stored
+            ? (sender ?? proactiveClient).PostAsync($"/proactive/sendactivity/{taskId}",
                 new StringContent($"{{\"type\":\"message\",\"text\":\"External update {count}\"}}", Encoding.UTF8, "application/json"), ct)
-            : client.PostAsync("/proactive/continue",
+            : (sender ?? proactiveClient).PostAsync("/proactive/continue",
                 new StringContent(ProtocolJsonSerializer.ToJson(conversation), Encoding.UTF8, "application/json"), ct);
+
+        using (var anonymous = await TriggerAsync(0, client))
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
+        }
+
+        using (var invalidClient = new HttpClient { BaseAddress = client.BaseAddress })
+        {
+            invalidClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "invalid-proactive-token");
+            using var invalid = await TriggerAsync(0, invalidClient);
+            Assert.Equal(HttpStatusCode.Unauthorized, invalid.StatusCode);
+        }
 
         using (var unregistered = await TriggerAsync(0))
         {
@@ -217,6 +245,28 @@ public class A2AProactiveSampleTests
 
     private static string Address(WebApplication app)
         => app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
+
+    private sealed class ProactiveAuthenticationHandler(
+        IOptionsMonitor<AuthenticationSchemeOptions> options,
+        ILoggerFactory logger,
+        UrlEncoder encoder) : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
+    {
+        protected override Task<AuthenticateResult> HandleAuthenticateAsync()
+        {
+            if (Request.Headers.Authorization.Count == 0)
+            {
+                return Task.FromResult(AuthenticateResult.NoResult());
+            }
+
+            if (Request.Headers.Authorization != $"Bearer {ProactiveCredential}")
+            {
+                return Task.FromResult(AuthenticateResult.Fail("Invalid proactive test credential."));
+            }
+
+            var identity = new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "proactive-caller")], Scheme.Name);
+            return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(identity), Scheme.Name)));
+        }
+    }
 
     // Restrict the test transport to its ephemeral loopback receiver; the sample uses the upstream policy.
     private sealed class LoopbackReceiverUrlValidator(string callback) : IPushNotificationUrlValidator
