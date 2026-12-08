@@ -59,7 +59,9 @@ public class AgentRunnerPackageTests
             using var package = ZipFile.OpenRead(Directory.GetFiles(feed, "*.nupkg").Single());
             foreach (var file in files)
             {
-                await using var payload = package.GetEntry($"tools/net10.0/any/{file}")!.Open();
+                var entry = package.GetEntry($"tools/net10.0/any/{file}");
+                Assert.NotNull(entry);
+                await using var payload = entry.Open();
                 using var contents = new MemoryStream();
                 await payload.CopyToAsync(contents);
                 Assert.Equal(expected[file], contents.ToArray());
