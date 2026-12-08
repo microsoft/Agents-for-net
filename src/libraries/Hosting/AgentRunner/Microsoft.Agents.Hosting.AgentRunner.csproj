@@ -38,7 +38,7 @@
           Condition="'$(PackAsTool)' == 'true' and '$(UseAppHost)' == 'true' and '$(RuntimeIdentifier)' == ''">
     <ItemGroup>
       <TfmSpecificPackageFile Include="$(PublishDir)$(AssemblyName)$(_NativeExecutableExtension)"
-                              PackagePath="tools\$(TargetFramework)\any\" />
+                              PackagePath="tools/$(TargetFramework)/any/" />
     </ItemGroup>
   </Target>
 </Project>
