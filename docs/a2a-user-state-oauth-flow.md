@@ -51,6 +51,49 @@ This produces the following behavior:
 | Exchanged JWT without a derivable delegated identity | Unavailable |
 | Opaque in-task token with OBO scopes configured | OBO cannot complete; the task remains authorization-required |
 
+## Task ownership boundary
+
+Task ownership is distinct from delegated user state. The extension configures
+the upstream `A2AServerOptions.TaskAuthorizationFactory` to capture a policy
+from the current authenticated request. The caller fingerprint includes the
+authentication scheme, issuer, tenant, subject/object ID, and calling application
+when present. Ownership also identifies the destination agent type.
+A subjectless identity may use its application ID only when explicitly marked
+`idtyp=app` and containing no delegated-user evidence. A delegated or ambiguous
+identity without a stable subject cannot acquire task ownership.
+
+The extension owns its server and mandatory authorization policy. HTTP+JSON,
+JSON-RPC, and gRPC mappings resolve their declared destination agent; a replacement
+request handler is rejected rather than silently bypassing ownership.
+
+Before a new task executes, the policy persists an internal ownership record
+under `a2a/task-owners/{sha256-task-id}` in the host's `IStorage`. Every inbound
+task read, continuation, cancellation, subscription, and push configuration
+operation requires a matching owner. The custom `auth-response` operation
+checks ownership before reading the task or entering the authorization pipeline.
+Inaccessible and ownerless tasks return `TaskNotFound`; callers cannot claim
+legacy tasks by being the first to retrieve them. Anonymous callers may execute
+a new request, but cannot access its task across requests.
+
+For shared durable task storage, ownership `IStorage` must also be shared and
+durable. List operations scan bounded backend pages and filter ownership before
+deduplicating task IDs and calculating counts and pages from the same
+caller-visible collection. Results use timestamp ordering with task ID as a
+stable tie-breaker. This requires scanning matching tasks with the generic
+`ITaskStore` contract, rather than a native owner index.
+The scan costs O(N) backend task reads, including unrelated callers' matching
+tasks; it is not an efficient owner-indexed query. The generic contract provides
+no transactional traversal, so concurrent deletion or reordering can still
+change which tasks a scan observes. Counts and pages describe the unique
+authorized tasks observed by that request, not a distributed database snapshot.
+Continuation tokens are protected for the caller, destination agent, and query,
+including any transport-preserved tenant routing value. Routing is not proof
+of ownership. Tokens expire after 15 minutes and contain no raw backend cursor.
+Production replicas should share the ASP.NET Core Data Protection key ring.
+Hosts using only the default in-memory task store may omit `IStorage`; the adapter
+then uses an in-memory ownership store. Other task stores require an explicit
+ownership storage registration.
+
 ## Request-token authorization
 
 In `RequestToken` mode, the standard HTTP `Authorization` header authenticates
@@ -114,6 +157,18 @@ oauth/a2a/{task-id}/userAuthorizationState
 
 This record is separate from `UserState`. It tracks the active authorization
 handler and continuation activity; it does not make user state available.
+
+Resumed credentials are cached separately by authenticated caller, task, and
+context within each authorization-handler instance. Both sign-in and refresh
+paths require extension activation and a matching current authorization
+challenge before cache reuse. On auth-response turns, the entry must also have
+been issued for that challenge, so a new prompt consumes the newly submitted
+token. Internal continuation replay may reuse earlier handlers' tokens across
+challenges. Entries expire after at most five minutes or at the returned token's
+expiration, whichever is earlier. Reuse rechecks the bound
+delegated user identity; reset and sign-out remove only the caller's entry.
+This short-lived cache supports same-owner multi-handler authorization and is
+not a durable user session.
 
 The client-supplied in-task token is not trusted merely because it was sent to
 `resumeAuth`. Without a configured OBO exchange, the handler can return that

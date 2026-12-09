@@ -35,7 +35,8 @@ public class A2AUserAuthorization : OBOExchange, IUserAuthorization
 {
     private readonly A2AUserAuthorizationSettings _settings;
     private readonly ILogger _logger;
-    private readonly ConcurrentDictionary<string, TokenResponse> _resumedTokens = new(StringComparer.Ordinal);
+    private readonly TimeProvider _timeProvider;
+    private readonly ConcurrentDictionary<string, ResumedToken> _resumedTokens = new(StringComparer.Ordinal);
 
     /// <summary>
     /// Initializes a handler loaded from configuration.
@@ -80,11 +81,18 @@ public class A2AUserAuthorization : OBOExchange, IUserAuthorization
     /// <summary>
     /// Code-first constructor compatible with configuration-loaded authorization handlers.
     /// </summary>
-    public A2AUserAuthorization(string name, IStorage storage, IConnections connections, A2AUserAuthorizationSettings settings, ILogger logger = null) : base(connections)
+    public A2AUserAuthorization(string name, IStorage storage, IConnections connections, A2AUserAuthorizationSettings settings, ILogger logger = null)
+        : this(name, storage, connections, settings, logger, TimeProvider.System)
+    {
+    }
+
+    internal A2AUserAuthorization(string name, IStorage storage, IConnections connections,
+        A2AUserAuthorizationSettings settings, ILogger logger, TimeProvider timeProvider) : base(connections)
     {
         _settings = settings ?? new A2AUserAuthorizationSettings();
         A2AUserAuthorizationSettings.ApplyDefaults(_settings);
         _logger = logger;
+        _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
         A2AUserAuthorizationSettings.ValidateRuntimeEnforcement(_settings);
         Name = name ?? throw new ArgumentNullException(nameof(name));
     }
@@ -127,20 +135,16 @@ public class A2AUserAuthorization : OBOExchange, IUserAuthorization
     {
         if (_settings.Mode == A2AUserAuthorizationMode.InTask)
         {
-            var resume = turnContext.Services.Get<InTaskAuthorizationContext>()
-                ?? new InTaskAuthorizationContext();
-            var taskId = GetTaskId(turnContext);
-            if (!resume.TokenResponses.TryGetValue(Name, out var response)
-                && (string.IsNullOrEmpty(taskId) || !_resumedTokens.TryGetValue(taskId, out response)))
+            var request = turnContext.Services.Get<RequestContext>();
+            ValidateExtensionActivation(request);
+            ValidateResumeRequest(request?.Task, turnContext.Services.Get<InTaskAuthorizationContext>());
+            if (!TryGetResumedToken(turnContext, out var cached))
             {
                 throw Core.Errors.ExceptionHelper.GenerateException<InvalidOperationException>(ErrorHelper.UnexpectedRequestToken, null, [Name]);
             }
 
-            if (!string.IsNullOrEmpty(taskId))
-            {
-                _resumedTokens.TryRemove(taskId, out _);
-            }
-            return response;
+            await BindUserIdAsync(turnContext, cached.UserId, cancellationToken).ConfigureAwait(false);
+            return cached.Response;
         }
 
         var tokenResponse = CreateTokenResponse(turnContext);
@@ -153,7 +157,7 @@ public class A2AUserAuthorization : OBOExchange, IUserAuthorization
 
         if (tokenResponse.Expiration != null)
         {
-            var diff = tokenResponse.Expiration - DateTimeOffset.UtcNow;
+            var diff = tokenResponse.Expiration - _timeProvider.GetUtcNow();
             if (diff.HasValue && diff?.TotalMinutes <= 0)
             {
                 throw Core.Errors.ExceptionHelper.GenerateException<InvalidOperationException>(ErrorHelper.UnexpectedTokenExpiration, null, [Name]);
@@ -194,7 +198,11 @@ public class A2AUserAuthorization : OBOExchange, IUserAuthorization
         string token,
         CancellationToken cancellationToken)
     {
-        var userId = A2AUserIdentity.GetUserIdFromTrustedToken(token);
+        await BindUserIdAsync(turnContext, A2AUserIdentity.GetUserIdFromTrustedToken(token), cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task BindUserIdAsync(ITurnContext turnContext, string userId, CancellationToken cancellationToken)
+    {
         if (string.IsNullOrEmpty(userId))
         {
             return;
@@ -294,23 +302,23 @@ public class A2AUserAuthorization : OBOExchange, IUserAuthorization
         var client = turnContext.Services.Get<A2AClient>()
             ?? throw new InvalidOperationException("The A2A client is unavailable.");
         var task = client.RequestContext?.Task;
-        var taskId = client.RequestContext?.TaskId ?? task?.Id ?? turnContext.Activity.Conversation?.Id;
         var resume = turnContext.Services.Get<InTaskAuthorizationContext>();
+        ValidateExtensionActivation(client.RequestContext);
 
-        if (!string.IsNullOrEmpty(taskId) && _resumedTokens.TryGetValue(taskId, out var resumedToken))
-        {
-            if (resume != null)
-            {
-                resume.TokenResponses[Name] = resumedToken;
-            }
-            return resumedToken;
-        }
-
-        if (turnContext.Activity?.IsType(ActivityTypes.Event) == true
-            && string.Equals(turnContext.Activity.Name, InTaskAuthorizationExtension.AuthResponseEventName, StringComparison.Ordinal))
+        var isAuthResponse = turnContext.Activity?.IsType(ActivityTypes.Event) == true
+            && string.Equals(turnContext.Activity.Name, InTaskAuthorizationExtension.AuthResponseEventName, StringComparison.Ordinal);
+        if (isAuthResponse || resume != null)
         {
             ValidateResumeRequest(task, resume);
+            if (TryGetResumedToken(turnContext, out var cached))
+            {
+                await BindUserIdAsync(turnContext, cached.UserId, cancellationToken).ConfigureAwait(false);
+                return cached.Response;
+            }
+        }
 
+        if (isAuthResponse)
+        {
             try
             {
                 var response = await GetTokenResponseAsync(
@@ -319,8 +327,22 @@ public class A2AUserAuthorization : OBOExchange, IUserAuthorization
                     exchangeConnection,
                     exchangeScopes,
                     cancellationToken).ConfigureAwait(false);
-                resume.TokenResponses[Name] = response;
-                _resumedTokens[taskId] = response;
+                var key = GetResumedTokenKey(turnContext)
+                    ?? throw new InvalidOperationException("In-task authorization requires an authenticated caller identity.");
+                var now = _timeProvider.GetUtcNow();
+                foreach (var entry in _resumedTokens)
+                {
+                    if (entry.Value.ExpiresAt <= now)
+                    {
+                        _resumedTokens.TryRemove(entry);
+                    }
+                }
+                var expiresAt = now.AddMinutes(5);
+                if (response.Expiration is { } expiration && expiration < expiresAt)
+                {
+                    expiresAt = expiration;
+                }
+                _resumedTokens[key] = new ResumedToken(response, turnContext.Activity.From?.Id, expiresAt, resume.AuthorizationRequestId);
                 return response;
             }
             catch (Exception ex)
@@ -339,17 +361,19 @@ public class A2AUserAuthorization : OBOExchange, IUserAuthorization
             return null;
         }
 
-        var requestContext = turnContext.Services.Get<RequestContext>();
-        if (requestContext?.ExtensionActivation?.ActivatedExtensions.Contains(InTaskAuthorizationExtension.Uri) != true)
-        {
-            throw new A2AException("The in-task authorization extension must be activated for this operation.", A2AErrorCode.UnsupportedOperation);
-        }
-
         await SendAuthorizationRequiredAsync(
             turnContext,
             Guid.NewGuid().ToString("N"),
             cancellationToken).ConfigureAwait(false);
         return null;
+    }
+
+    private static void ValidateExtensionActivation(RequestContext requestContext)
+    {
+        if (requestContext?.ExtensionActivation?.ActivatedExtensions.Contains(InTaskAuthorizationExtension.Uri) != true)
+        {
+            throw new A2AException("The in-task authorization extension must be activated for this operation.", A2AErrorCode.UnsupportedOperation);
+        }
     }
 
     private Task<ResourceResponse> SendAuthorizationRequiredAsync(
@@ -395,24 +419,51 @@ public class A2AUserAuthorization : OBOExchange, IUserAuthorization
         }
     }
 
-    private static string GetTaskId(ITurnContext turnContext)
+    private static string GetResumedTokenKey(ITurnContext turnContext)
     {
-        if (turnContext?.Activity == null)
+        var callerId = A2ACallerIdentity.GetId(turnContext.Services.Get<A2ARequestAuthentication>()?.Identity ?? turnContext.Identity);
+        var request = turnContext.Services.Get<RequestContext>();
+        if (callerId == null || string.IsNullOrEmpty(request?.TaskId) || string.IsNullOrEmpty(request.ContextId))
         {
             return null;
         }
-        var message = Pipeline.A2AActivity.GetMessage(turnContext.Activity);
-        return message?.TaskId ?? turnContext.Activity.Conversation?.Id;
+        return $"{callerId}:{Uri.EscapeDataString(request.TaskId)}:{Uri.EscapeDataString(request.ContextId)}";
+    }
+
+    private bool TryGetResumedToken(ITurnContext turnContext, out ResumedToken cached)
+    {
+        var key = GetResumedTokenKey(turnContext);
+        if (key != null && _resumedTokens.TryGetValue(key, out cached))
+        {
+            if (turnContext.Activity.IsType(ActivityTypes.Event)
+                && turnContext.Activity.Name == InTaskAuthorizationExtension.AuthResponseEventName
+                && !string.Equals(cached.ChallengeId,
+                    turnContext.Services.Get<InTaskAuthorizationContext>()?.AuthorizationRequestId, StringComparison.Ordinal))
+            {
+                cached = null;
+                return false;
+            }
+            if (cached.ExpiresAt > _timeProvider.GetUtcNow()
+                && (cached.Response.Expiration == null || cached.Response.Expiration > _timeProvider.GetUtcNow()))
+            {
+                return true;
+            }
+            _resumedTokens.TryRemove(new KeyValuePair<string, ResumedToken>(key, cached));
+        }
+        cached = null;
+        return false;
     }
 
     private void RemoveResumedToken(ITurnContext turnContext)
     {
-        var taskId = GetTaskId(turnContext);
-        if (!string.IsNullOrEmpty(taskId))
+        var key = GetResumedTokenKey(turnContext);
+        if (key != null)
         {
-            _resumedTokens.TryRemove(taskId, out _);
+            _resumedTokens.TryRemove(key, out _);
         }
     }
+
+    private sealed record ResumedToken(TokenResponse Response, string UserId, DateTimeOffset ExpiresAt, string ChallengeId);
 
     private TokenResponse CreateTokenResponse(ITurnContext turnContext)
     {

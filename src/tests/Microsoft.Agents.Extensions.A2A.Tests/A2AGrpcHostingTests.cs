@@ -70,12 +70,13 @@ public class A2AGrpcHostingTests
     {
         await using var host = new GrpcHost([AllBindings], tls: tls);
         await host.StartAsync();
-        using var client = host.CreateClient();
+        host.Http.DefaultRequestHeaders.Authorization = new("Bearer", "valid-alice");
+        using var client = host.CreateClient("valid-alice");
         using var timeout = new CancellationTokenSource(Timeout);
 
         var sent = await client.SendMessageAsync(Request("unary"), timeout.Token);
         Assert.Equal(TaskState.Completed, sent.Task.Status.State);
-        Assert.Equal("GrpcAgent:anonymous:none", sent.Task.Status.Message.Parts[0].Text);
+        Assert.Equal("GrpcAgent:alice:valid-alice", sent.Task.Status.Message.Parts[0].Text);
 
         var httpTask = await host.GetHttpTaskAsync(sent.Task.Id);
         Assert.Equal(sent.Task.Id, httpTask.Id);
@@ -87,7 +88,7 @@ public class A2AGrpcHostingTests
         var httpSent = JsonSerializer.Deserialize<SendMessageResponse>(
             await httpResponse.Content.ReadAsStringAsync(timeout.Token), A2AJsonUtilities.DefaultOptions);
         var retrieved = await client.GetTaskAsync(new GetTaskRequest { Id = httpSent.Task.Id }, timeout.Token);
-        Assert.Equal("GrpcAgent:anonymous:none", retrieved.Status.Message.Parts[0].Text);
+        Assert.Equal("GrpcAgent:alice:valid-alice", retrieved.Status.Message.Parts[0].Text);
 
         var events = new List<StreamResponse>();
         await foreach (var item in client.SendStreamingMessageAsync(Request("stream"), timeout.Token))
@@ -202,13 +203,83 @@ public class A2AGrpcHostingTests
     }
 
     [Fact]
+    public async Task SameCaller_CannotReadTasksOwnedByAnotherHostedAgent()
+    {
+        await using var host = new GrpcHost(
+        [
+            new AgentSpec("HttpAgent", (A2AAgentTransportProtocol.HttpJson, "/a2a")),
+            new AgentSpec("GrpcAgent", (A2AAgentTransportProtocol.Grpc, "/")),
+        ], requireAuth: true);
+        await host.StartAsync();
+        host.Http.DefaultRequestHeaders.Authorization = new("Bearer", "valid-alice");
+        using var sent = await host.Http.PostAsync("/a2a/message:send", JsonContent(Request("private")));
+        sent.EnsureSuccessStatusCode();
+        var task = JsonSerializer.Deserialize<SendMessageResponse>(
+            await sent.Content.ReadAsStringAsync(), A2AJsonUtilities.DefaultOptions).Task;
+        using var grpc = host.CreateClient("valid-alice");
+
+        var denied = await Assert.ThrowsAsync<A2AException>(() => grpc.GetTaskAsync(new GetTaskRequest { Id = task.Id }));
+
+        Assert.Equal(A2AErrorCode.TaskNotFound, denied.ErrorCode);
+        Assert.Empty((await grpc.ListTasksAsync(new ListTasksRequest())).Tasks);
+        Assert.Equal(task.Id, (await host.GetHttpTaskAsync(task.Id)).Id);
+    }
+
+    [Theory]
+    [InlineData(A2AAgentTransportProtocol.HttpJson)]
+    [InlineData(A2AAgentTransportProtocol.JsonRpc)]
+    public async Task DeclaredHttpAgents_AreRoutedAndIsolated(string protocol)
+    {
+        await using var host = new GrpcHost(
+        [
+            new AgentSpec("FirstAgent", (protocol, "/first")),
+            new AgentSpec("SecondAgent", (protocol, "/second")),
+        ], requireAuth: true);
+        await host.StartAsync();
+        host.Http.DefaultRequestHeaders.Authorization = new("Bearer", "valid-alice");
+        async Task<AgentTask> SendAsync(string path)
+        {
+            var body = protocol == A2AAgentTransportProtocol.HttpJson ? (object)Request("private") :
+                new { jsonrpc = "2.0", id = "send", method = A2AMethods.SendMessage, @params = Request("private") };
+            using var response = await host.Http.PostAsync(
+                protocol == A2AAgentTransportProtocol.HttpJson ? path + "/message:send" : path, JsonContent(body));
+            response.EnsureSuccessStatusCode();
+            using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            var result = protocol == A2AAgentTransportProtocol.JsonRpc ? json.RootElement.GetProperty("result") : json.RootElement;
+            return result.GetProperty("task").Deserialize<AgentTask>(A2AJsonUtilities.DefaultOptions);
+        }
+        var first = await SendAsync("/first");
+        var second = await SendAsync("/second");
+        Assert.Equal("FirstAgent:alice:valid-alice", first.Status.Message.Parts[0].Text);
+        Assert.Equal("SecondAgent:alice:valid-alice", second.Status.Message.Parts[0].Text);
+        if (protocol == A2AAgentTransportProtocol.HttpJson)
+        {
+            using var denied = await host.Http.GetAsync($"/second/tasks/{first.Id}");
+            Assert.Equal(HttpStatusCode.NotFound, denied.StatusCode);
+        }
+        else
+        {
+            using var denied = await host.Http.PostAsync("/second", JsonContent(new
+            {
+                jsonrpc = "2.0",
+                id = "get",
+                method = A2AMethods.GetTask,
+                @params = new { id = first.Id },
+            }));
+            using var json = JsonDocument.Parse(await denied.Content.ReadAsStringAsync());
+            Assert.Equal(-32001, json.RootElement.GetProperty("error").GetProperty("code").GetInt32());
+        }
+    }
+
+    [Fact]
     public async Task StreamingAndSubscription_KeepRequestScopesUntilCompletion()
     {
         await using var host = new GrpcHost([AllBindings]);
         var execution = host.Scenario.For("blocked");
         execution.Block = true;
         await host.StartAsync();
-        using var client = host.CreateClient();
+        host.Http.DefaultRequestHeaders.Authorization = new("Bearer", "valid-alice");
+        using var client = host.CreateClient("valid-alice");
         using var timeout = new CancellationTokenSource(Timeout);
         await using var stream = client.SendStreamingMessageAsync(Request("blocked"), timeout.Token)
             .GetAsyncEnumerator(timeout.Token);
@@ -241,7 +312,8 @@ public class A2AGrpcHostingTests
         var execution = host.Scenario.For("cross-binding-cancel");
         execution.Block = true;
         await host.StartAsync();
-        using var client = host.CreateClient();
+        host.Http.DefaultRequestHeaders.Authorization = new("Bearer", "valid-alice");
+        using var client = host.CreateClient("valid-alice");
         using var timeout = new CancellationTokenSource(Timeout);
         var request = new SendMessageRequest
         {
@@ -379,7 +451,8 @@ public class A2AGrpcHostingTests
     {
         await using var host = new GrpcHost([AllBindings], inTaskAuthorization: true);
         await host.StartAsync();
-        using var client = host.CreateClient(extensions: true);
+        host.Http.DefaultRequestHeaders.Authorization = new("Bearer", "valid-alice");
+        using var client = host.CreateClient("valid-alice", extensions: true);
         using var timeout = new CancellationTokenSource(Timeout);
         AgentTask initial;
         if (streaming)
@@ -398,19 +471,49 @@ public class A2AGrpcHostingTests
         Assert.Equal(TaskState.AuthRequired, initial.Status.State);
         var requestId = initial.Status.Message.Metadata[InTaskAuthorizationExtension.Uri]
             .GetProperty("authorizationRequest").GetProperty("id").GetString();
-        using var channel = host.CreateChannel();
+        using (var bob = host.CreateClient("valid-bob"))
+        {
+            var denied = await Assert.ThrowsAsync<A2AException>(() =>
+                bob.GetTaskAsync(new GetTaskRequest { Id = initial.Id }, timeout.Token));
+            Assert.Equal(A2AErrorCode.TaskNotFound, denied.ErrorCode);
+            Assert.Empty((await bob.ListTasksAsync(new ListTasksRequest(), timeout.Token)).Tasks);
+        }
+        var payload = JsonSerializer.Serialize(new
+        {
+            taskId = initial.Id,
+            contextId = initial.ContextId,
+            authorizationRequestId = requestId,
+        });
+        using (var bobChannel = host.CreateChannel("valid-bob"))
+        {
+            var bobExtensions = new A2AExtensionService.A2AExtensionServiceClient(bobChannel);
+            var bobHeaders = ExtensionHeaders();
+            bobHeaders.Add(InTaskAuthorizationExtension.TokenHeader, "bob-token");
+            using var deniedCall = bobExtensions.InvokeExtensionOperationAsync(new ExtensionOperationRequest
+            {
+                OperationId = InTaskAuthorizationExtension.Uri + "#auth-response",
+                Payload = ByteString.CopyFromUtf8(payload),
+            }, bobHeaders, cancellationToken: timeout.Token);
+            var denied = await Assert.ThrowsAsync<RpcException>(() => deniedCall.ResponseAsync);
+            Assert.Equal(StatusCode.NotFound, denied.StatusCode);
+        }
+        using (var httpResume = new HttpRequestMessage(HttpMethod.Post, $"/a2a/tasks/{initial.Id}:auth-response"))
+        {
+            httpResume.Headers.Authorization = new("Bearer", "valid-bob");
+            httpResume.Headers.Add("a2a-extensions", InTaskAuthorizationExtension.Uri);
+            httpResume.Headers.Add(InTaskAuthorizationExtension.TokenHeader, "bob-token");
+            httpResume.Content = new StringContent(payload, Encoding.UTF8, "application/json");
+            using var denied = await host.Http.SendAsync(httpResume, timeout.Token);
+            Assert.Equal(HttpStatusCode.NotFound, denied.StatusCode);
+        }
+        using var channel = host.CreateChannel("valid-alice");
         var extensions = new A2AExtensionService.A2AExtensionServiceClient(channel);
         var headers = ExtensionHeaders();
         headers.Add(InTaskAuthorizationExtension.TokenHeader, "delegated-token");
         using var call = extensions.InvokeExtensionOperationAsync(new ExtensionOperationRequest
         {
             OperationId = InTaskAuthorizationExtension.Uri + "#auth-response",
-            Payload = ByteString.CopyFromUtf8(JsonSerializer.Serialize(new
-            {
-                taskId = initial.Id,
-                contextId = initial.ContextId,
-                authorizationRequestId = requestId,
-            })),
+            Payload = ByteString.CopyFromUtf8(payload),
         }, headers, cancellationToken: timeout.Token);
 
         var response = await call.ResponseAsync;
@@ -1027,7 +1130,8 @@ public class A2AGrpcHostingTests
                 return Task.FromResult(AuthenticateResult.NoResult());
             }
             var name = ticketOnly ? "ticket-user" : bearer["Bearer valid-".Length..];
-            var identity = new ClaimsIdentity([new Claim(ClaimTypes.Name, name)], Scheme.Name);
+            var identity = new ClaimsIdentity(
+                [new Claim(ClaimTypes.Name, name), new Claim(ClaimTypes.NameIdentifier, name)], Scheme.Name);
             var properties = new AuthenticationProperties();
             if (!ticketOnly)
             {

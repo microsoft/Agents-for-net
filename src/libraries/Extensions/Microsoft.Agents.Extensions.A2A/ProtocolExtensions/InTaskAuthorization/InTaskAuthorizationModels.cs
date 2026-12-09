@@ -2,7 +2,6 @@
 // Licensed under the MIT License.
 
 using A2A;
-using Microsoft.Agents.Core.Models;
 using System.Collections.Generic;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -54,9 +53,6 @@ internal sealed class InTaskAuthorizationContext
     public string AuthorizationRequestId { get; init; }
 
     internal string DelegatedAccessToken { get; init; }
-
-    internal IDictionary<string, TokenResponse> TokenResponses { get; } =
-        new Dictionary<string, TokenResponse>(System.StringComparer.Ordinal);
 }
 
 [JsonSourceGenerationOptions(JsonSerializerDefaults.Web)]
