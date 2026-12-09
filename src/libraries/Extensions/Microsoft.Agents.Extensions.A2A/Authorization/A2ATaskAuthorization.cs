@@ -67,6 +67,7 @@ internal sealed class A2ATaskAuthorization(
 
         var query = new ListTasksRequest
         {
+            Tenant = request.Tenant,
             ContextId = request.ContextId,
             Status = request.Status,
             StatusTimestampAfter = request.StatusTimestampAfter,
@@ -97,6 +98,7 @@ internal sealed class A2ATaskAuthorization(
 
         var result = new ListTasksResponse();
         var pageSize = request.PageSize ?? 50;
+        var visibleTasks = new Dictionary<string, AgentTask>(StringComparer.Ordinal);
         string cursor = null;
         // ITaskStore has no owner query. Scan bounded backend pages so counts and pagination
         // describe only authorized tasks; never return a shared-store cursor to the client.
@@ -118,21 +120,7 @@ internal sealed class A2ATaskAuthorization(
                     continue;
                 }
 
-                if (result.TotalSize >= offset && result.Tasks.Count < pageSize)
-                {
-                    var copy = JsonSerializer.SerializeToElement(task, A2AJsonUtilities.DefaultOptions)
-                        .Deserialize<AgentTask>(A2AJsonUtilities.DefaultOptions);
-                    if (request.HistoryLength is { } length)
-                    {
-                        copy.History = length == 0 ? null : copy.History?.TakeLast(length).ToList();
-                    }
-                    if (request.IncludeArtifacts != true)
-                    {
-                        copy.Artifacts = null;
-                    }
-                    result.Tasks.Add(copy);
-                }
-                result.TotalSize = checked(result.TotalSize + 1);
+                visibleTasks.TryAdd(task.Id, task);
             }
             if (!string.IsNullOrEmpty(page.NextPageToken) && page.NextPageToken == cursor)
             {
@@ -142,6 +130,23 @@ internal sealed class A2ATaskAuthorization(
         }
         while (!string.IsNullOrEmpty(cursor));
 
+        result.TotalSize = visibleTasks.Count;
+        foreach (var task in visibleTasks.Values
+            .OrderByDescending(task => task.Status?.Timestamp ?? DateTimeOffset.MinValue)
+            .ThenBy(task => task.Id, StringComparer.Ordinal).Skip(offset).Take(pageSize))
+        {
+            var copy = JsonSerializer.SerializeToElement(task, A2AJsonUtilities.DefaultOptions)
+                .Deserialize<AgentTask>(A2AJsonUtilities.DefaultOptions);
+            if (request.HistoryLength is { } length)
+            {
+                copy.History = length == 0 ? null : copy.History?.TakeLast(length).ToList();
+            }
+            if (request.IncludeArtifacts != true)
+            {
+                copy.Artifacts = null;
+            }
+            result.Tasks.Add(copy);
+        }
         result.PageSize = result.Tasks.Count;
         if ((long)offset + result.PageSize < result.TotalSize)
         {

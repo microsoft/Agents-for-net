@@ -67,14 +67,18 @@ public static class A2AServiceExtensions
             DefaultOutputModes = ["application/json"],
             Skills = [],
         }, options => options.TaskAuthorizationFactory = _ => A2AAdapter.CurrentTaskAuthorization);
+        services.AddSingleton<AdapterServer>();
+        services.Replace(ServiceDescriptor.Singleton<IA2ARequestHandler>(sp => sp.GetRequiredService<AdapterServer>()));
         services.TryAddSingleton(sp => new A2AAdapter(
             sp.GetRequiredService<ITaskStore>(),
             sp.GetRequiredService<ILoggerFactory>(),
             sp.GetRequiredService<ChannelEventNotifier>(),
             sp.GetService<A2AAdapterOptions>(),
             sp.GetService<IConfiguration>(),
-            (A2AServer)sp.GetRequiredService<IA2ARequestHandler>(),
-            sp.GetRequiredService<IStorage>(),
+            GetAdapterServer(sp),
+            sp.GetService<IStorage>() ?? (sp.GetRequiredService<ITaskStore>() is InMemoryTaskStore
+                ? new MemoryStorage()
+                : throw new InvalidOperationException("A durable A2A task store requires an explicit IStorage registration for task ownership.")),
             sp.GetRequiredService<IDataProtectionProvider>()));
         services.TryAddSingleton<A2AGrpcRequestInterceptor>();
         services.TryAddEnumerable(
@@ -88,6 +92,28 @@ public static class A2AServiceExtensions
             }
         });
     }
+
+    private static AdapterServer GetAdapterServer(IServiceProvider services)
+    {
+        var server = services.GetRequiredService<AdapterServer>();
+        if (!ReferenceEquals(server, services.GetRequiredService<IA2ARequestHandler>()))
+        {
+            throw new InvalidOperationException("The A2A request handler cannot be replaced: task authorization requires the SDK-owned server.");
+        }
+        return server;
+    }
+
+    private sealed class AdapterServer(
+        ITaskStore tasks,
+        ChannelEventNotifier notifier,
+        ILogger<A2AServer> logger,
+        global::A2A.AgentCard card,
+        IPushNotificationStore pushStore,
+        IPushNotificationUrlValidator validator,
+        IPushNotificationSender sender) : A2AServer(
+            new A2AAdapter.AgentHandlerProxy(), tasks, notifier, logger,
+            new A2AServerOptions { TaskAuthorizationFactory = _ => A2AAdapter.CurrentTaskAuthorization },
+            card, pushStore, validator, sender);
 
     /// <summary>
     /// Adds declared A2A transport endpoints for all AgentApplications defined in the calling assembly. Each
@@ -147,15 +173,17 @@ public static class A2AServiceExtensions
             {
                 if (agentInterface.Protocol == A2AAgentTransportProtocol.JsonRpc)
                 {
-                    a2aGroup.MapJsonRpcMethods(agentInterface.Path);
-                    a2aGroup.MapGet($"{agentInterface.Path}/.well-known/agent-card.json", (HttpRequest request, HttpResponse response, [FromServices] A2AAdapter adapter, [FromServices] IAgent agent, CancellationToken cancellationToken) =>
+                    a2aGroup.MapJsonRpcMethods(agentInterface.Path, agent);
+                    a2aGroup.MapGet($"{agentInterface.Path}/.well-known/agent-card.json", (HttpRequest request, HttpResponse response, [FromServices] A2AAdapter adapter, CancellationToken cancellationToken) =>
                     {
-                        return adapter.ProcessAgentCardAsync(request, response, agent, agentInterface.Path, cancellationToken);
+                        return adapter.ProcessAgentCardAsync(request, response,
+                            A2AGrpcEndpointMetadata.ResolveAgent(request.HttpContext.RequestServices, agent),
+                            agentInterface.Path, cancellationToken);
                     }).AllowAnonymous();
                 }
                 else if (agentInterface.Protocol == A2AAgentTransportProtocol.HttpJson)
                 {
-                    a2aGroup.MapHttpMethods(agentInterface.Path);
+                    a2aGroup.MapHttpMethods(agentInterface.Path, agent);
                 }
                 else if (agentInterface.Protocol == A2AAgentTransportProtocol.Grpc)
                 {
@@ -245,10 +273,10 @@ public static class A2AServiceExtensions
         return a2aGroup.MapJsonRpcMethods(path);
     }
 
-    private static RouteGroupBuilder MapJsonRpcMethods(this RouteGroupBuilder routeGroup, string prefixPath = "")
+    private static RouteGroupBuilder MapJsonRpcMethods(this RouteGroupBuilder routeGroup, string prefixPath = "", Type agentType = null)
     {
         var operationGroup = routeGroup.MapGroup("");
-        operationGroup.AddEndpointFilter(UseRequestContextAsync);
+        operationGroup.AddEndpointFilter((context, next) => UseRequestContextAsync(context, next, agentType));
         operationGroup.MapA2A(
             A2AAdapter.RequestHandlerProxy,
             prefixPath,
@@ -263,10 +291,11 @@ public static class A2AServiceExtensions
 
     private static async ValueTask<object?> UseRequestContextAsync(
         EndpointFilterInvocationContext invocationContext,
-        EndpointFilterDelegate next)
+        EndpointFilterDelegate next,
+        Type agentType)
     {
         var adapter = invocationContext.HttpContext.RequestServices.GetRequiredService<A2AAdapter>();
-        var agent = invocationContext.HttpContext.RequestServices.GetRequiredService<IAgent>();
+        var agent = A2AGrpcEndpointMetadata.ResolveAgent(invocationContext.HttpContext.RequestServices, agentType);
         var scope = adapter.BeginRequest(invocationContext.HttpContext, agent);
         try
         {
@@ -331,15 +360,17 @@ public static class A2AServiceExtensions
         return routeGroup.MapHttpMethods(path);
     }
 
-    private static RouteGroupBuilder MapHttpMethods(this RouteGroupBuilder routeGroup, string prefixPath = "/a2a")
+    private static RouteGroupBuilder MapHttpMethods(this RouteGroupBuilder routeGroup, string prefixPath = "/a2a", Type agentType = null)
     {
         routeGroup.MapGet(
             $"{prefixPath}/card",
-            async (HttpRequest request, HttpResponse response, [FromServices] A2AAdapter adapter, [FromServices] IAgent agent, CancellationToken cancellationToken) =>
-                await adapter.ProcessAgentCardAsync(request, response, agent, prefixPath, cancellationToken))
+            async (HttpRequest request, HttpResponse response, [FromServices] A2AAdapter adapter, CancellationToken cancellationToken) =>
+                await adapter.ProcessAgentCardAsync(request, response,
+                    A2AGrpcEndpointMetadata.ResolveAgent(request.HttpContext.RequestServices, agentType),
+                    prefixPath, cancellationToken))
             .AllowAnonymous();
         var operationGroup = routeGroup.MapGroup("");
-        operationGroup.AddEndpointFilter(UseRequestContextAsync);
+        operationGroup.AddEndpointFilter((context, next) => UseRequestContextAsync(context, next, agentType));
         operationGroup.MapHttpA2A(
             A2AAdapter.RequestHandlerProxy,
             prefixPath,

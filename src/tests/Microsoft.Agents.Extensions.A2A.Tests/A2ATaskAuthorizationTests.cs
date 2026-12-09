@@ -4,11 +4,15 @@
 using A2A;
 using Microsoft.Agents.Builder;
 using Microsoft.Agents.Core.Models;
+using Microsoft.Agents.Extensions.A2A.Authorization;
 using Microsoft.Agents.Extensions.A2A.Pipeline;
 using Microsoft.Agents.Storage;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.DependencyInjection;
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Security.Claims;
 using System.Threading;
 using System.Threading.Tasks;
@@ -76,7 +80,8 @@ public class A2ATaskAuthorizationTests
         {
             await host.Tasks.SaveTaskAsync($"ownerless-{index}", new AgentTask
             {
-                Id = $"ownerless-{index}", ContextId = "hidden",
+                Id = $"ownerless-{index}",
+                ContextId = "hidden",
                 Status = new global::A2A.TaskStatus { State = TaskState.InputRequired, Timestamp = DateTimeOffset.UtcNow.AddMinutes(index + 1) },
             });
         }
@@ -134,6 +139,83 @@ public class A2ATaskAuthorizationTests
         }
         var listed = await host.InvokeAsync(Caller(), handler => handler.ListTasksAsync(new ListTasksRequest(), null));
         Assert.Empty(listed.Tasks);
+    }
+
+    [Fact]
+    public async Task Listing_PreservesRoutingTenant_AndBindsCursorToIt()
+    {
+        var storage = new MemoryStorage();
+        var policy = new A2ATaskAuthorization(storage, new EphemeralDataProtectionProvider(), "caller", "agent");
+        var tasks = new ObservedTaskStore();
+        for (var index = 0; index < 3; index++)
+        {
+            var task = StoredTask($"owned-{index}", index);
+            await tasks.SaveTaskAsync(task.Id, task);
+            await policy.OnTaskCreatedAsync(task.Id);
+        }
+
+        var result = await policy.ListTasksAsync(tasks, new ListTasksRequest { Tenant = "route-a", PageSize = 1 });
+        Assert.Equal("route-a", Assert.Single(tasks.RoutingTenants));
+        var error = await Assert.ThrowsAsync<A2AException>(() => policy.ListTasksAsync(tasks,
+            new ListTasksRequest { Tenant = "route-b", PageSize = 1, PageToken = result.NextPageToken }));
+        Assert.Equal(A2AErrorCode.InvalidParams, error.ErrorCode);
+        Assert.Single(tasks.RoutingTenants);
+    }
+
+    [Fact]
+    public async Task Listing_DoesNotCountOrReturnDuplicates_WhenAnotherCallerInsertsBetweenBackendPages()
+    {
+        var storage = new MemoryStorage();
+        var policy = new A2ATaskAuthorization(storage, new EphemeralDataProtectionProvider(), "caller", "agent");
+        var tasks = new ObservedTaskStore { InsertOnSecondRead = true };
+        for (var index = 0; index < 101; index++)
+        {
+            var task = StoredTask($"owned-{index}", index);
+            await tasks.SaveTaskAsync(task.Id, task);
+            await policy.OnTaskCreatedAsync(task.Id);
+        }
+
+        var first = await policy.ListTasksAsync(tasks, new ListTasksRequest { PageSize = 100 });
+        Assert.Equal(101, first.TotalSize);
+        Assert.Equal(100, first.Tasks.Count);
+        var second = await policy.ListTasksAsync(tasks, new ListTasksRequest { PageSize = 100, PageToken = first.NextPageToken });
+        Assert.Equal(101, second.TotalSize);
+        Assert.Single(second.Tasks);
+        Assert.DoesNotContain(second.Tasks[0].Id, first.Tasks.Select(task => task.Id));
+    }
+
+    private static AgentTask StoredTask(string id, int timestamp) => new()
+    {
+        Id = id,
+        ContextId = "context",
+        Status = new global::A2A.TaskStatus
+        {
+            State = TaskState.InputRequired,
+            Timestamp = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero).AddSeconds(timestamp),
+        },
+    };
+
+    private sealed class ObservedTaskStore : ITaskStore
+    {
+        private readonly InMemoryTaskStore _inner = new();
+        public List<string> RoutingTenants { get; } = [];
+        public bool InsertOnSecondRead { get; init; }
+        public async Task<ListTasksResponse> ListTasksAsync(ListTasksRequest request, CancellationToken cancellationToken = default)
+        {
+            RoutingTenants.Add(request.Tenant);
+            if (InsertOnSecondRead && RoutingTenants.Count == 2)
+            {
+                var foreign = StoredTask("foreign", 10000);
+                await _inner.SaveTaskAsync(foreign.Id, foreign, cancellationToken);
+            }
+            return await _inner.ListTasksAsync(request, cancellationToken);
+        }
+        public Task<AgentTask> GetTaskAsync(string taskId, CancellationToken cancellationToken = default) =>
+            _inner.GetTaskAsync(taskId, cancellationToken);
+        public Task SaveTaskAsync(string taskId, AgentTask task, CancellationToken cancellationToken = default) =>
+            _inner.SaveTaskAsync(taskId, task, cancellationToken);
+        public Task DeleteTaskAsync(string taskId, CancellationToken cancellationToken = default) =>
+            _inner.DeleteTaskAsync(taskId, cancellationToken);
     }
 
     private static ClaimsIdentity Caller(string tenant = "tenant-a", string subject = "agent-a",

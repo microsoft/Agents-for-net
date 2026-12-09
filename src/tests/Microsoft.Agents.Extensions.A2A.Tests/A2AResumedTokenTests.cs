@@ -130,16 +130,34 @@ public class A2AResumedTokenTests
         await Assert.ThrowsAsync<InvalidOperationException>(() => authorization.GetRefreshedUserTokenAsync(matching));
     }
 
+    [Fact]
+    public async Task NewChallenge_ConsumesNewToken_WhileInternalReplayRetainsEarlierHandlers()
+    {
+        var authorization = Authorization();
+        using var first = await TurnAsync("old-token");
+        await authorization.SignInUserAsync(first);
+        using var second = await TurnAsync("new-token", challenge: "second", taskChallenge: "second");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => authorization.GetRefreshedUserTokenAsync(second));
+        Assert.Equal("new-token", (await authorization.SignInUserAsync(second)).Token);
+        using var replay = await TurnAsync("unused", challenge: "third", taskChallenge: "third");
+        replay.Activity.Type = ActivityTypes.Message;
+        replay.Activity.Name = null;
+        Assert.Equal("new-token", (await authorization.SignInUserAsync(replay)).Token);
+    }
+
     private static A2AUserAuthorization Authorization(TimeProvider timeProvider = null) => new(
         "request", null, Mock.Of<IConnections>(), new A2AUserAuthorizationSettings
         {
             Mode = A2AUserAuthorizationMode.InTask,
-            OAuthFlows = new OAuthFlows { DeviceCode = new DeviceCodeOAuthFlow
+            OAuthFlows = new OAuthFlows
             {
-                DeviceAuthorizationUrl = "https://example.com/device",
-                TokenUrl = "https://example.com/token",
-                Scopes = new Dictionary<string, string> { ["read"] = "Read" },
-            }},
+                DeviceCode = new DeviceCodeOAuthFlow
+                {
+                    DeviceAuthorizationUrl = "https://example.com/device",
+                    TokenUrl = "https://example.com/token",
+                    Scopes = new Dictionary<string, string> { ["read"] = "Read" },
+                }
+            },
         }, null, timeProvider ?? TimeProvider.System);
 
     private sealed class TestClock : TimeProvider
@@ -149,7 +167,7 @@ public class A2AResumedTokenTests
     }
 
     private static async Task<TurnContext> TurnAsync(string token, string tenant = "tenant-a",
-        string subject = "agent-a", string challenge = "challenge", bool activate = true)
+        string subject = "agent-a", string challenge = "challenge", bool activate = true, string taskChallenge = "challenge")
     {
         var identity = new ClaimsIdentity([
             new Claim("iss", "issuer"), new Claim("tid", tenant), new Claim("oid", subject)], "Test");
@@ -185,7 +203,7 @@ public class A2AResumedTokenTests
                         Metadata = new Dictionary<string, JsonElement>
                         {
                             [InTaskAuthorizationExtension.Uri] = JsonSerializer.SerializeToElement(
-                                new { authorizationRequest = new { id = "challenge" } }),
+                                new { authorizationRequest = new { id = taskChallenge } }),
                         },
                     },
                 },
@@ -195,7 +213,10 @@ public class A2AResumedTokenTests
         });
         context.Services.Set(new InTaskAuthorizationContext
         {
-            TaskId = "task", ContextId = "context", AuthorizationRequestId = challenge, DelegatedAccessToken = token,
+            TaskId = "task",
+            ContextId = "context",
+            AuthorizationRequestId = challenge,
+            DelegatedAccessToken = token,
         });
         context.Services.Set(new A2AClient(context));
         return context;

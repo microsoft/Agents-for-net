@@ -23,7 +23,14 @@ internal static class A2ACallerIdentity
             ?? identity.FindFirst("sub")
             ?? identity.FindFirst(ClaimTypes.NameIdentifier);
         var application = identity.FindFirst("azp") ?? identity.FindFirst("appid");
-        subject ??= application;
+        var delegated = identity.HasClaim(claim =>
+            claim.Type is "scp" or "scope" or "http://schemas.microsoft.com/identity/claims/scope"
+            || (claim.Type == "idtyp" && string.Equals(claim.Value, "user", StringComparison.OrdinalIgnoreCase)));
+        if (subject == null && !delegated
+            && identity.HasClaim("idtyp", "app"))
+        {
+            subject = application;
+        }
         if (string.IsNullOrEmpty(subject?.Value))
         {
             return null;

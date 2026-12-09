@@ -342,7 +342,7 @@ public class A2AUserAuthorization : OBOExchange, IUserAuthorization
                 {
                     expiresAt = expiration;
                 }
-                _resumedTokens[key] = new ResumedToken(response, turnContext.Activity.From?.Id, expiresAt);
+                _resumedTokens[key] = new ResumedToken(response, turnContext.Activity.From?.Id, expiresAt, resume.AuthorizationRequestId);
                 return response;
             }
             catch (Exception ex)
@@ -435,6 +435,14 @@ public class A2AUserAuthorization : OBOExchange, IUserAuthorization
         var key = GetResumedTokenKey(turnContext);
         if (key != null && _resumedTokens.TryGetValue(key, out cached))
         {
+            if (turnContext.Activity.IsType(ActivityTypes.Event)
+                && turnContext.Activity.Name == InTaskAuthorizationExtension.AuthResponseEventName
+                && !string.Equals(cached.ChallengeId,
+                    turnContext.Services.Get<InTaskAuthorizationContext>()?.AuthorizationRequestId, StringComparison.Ordinal))
+            {
+                cached = null;
+                return false;
+            }
             if (cached.ExpiresAt > _timeProvider.GetUtcNow()
                 && (cached.Response.Expiration == null || cached.Response.Expiration > _timeProvider.GetUtcNow()))
             {
@@ -455,7 +463,7 @@ public class A2AUserAuthorization : OBOExchange, IUserAuthorization
         }
     }
 
-    private sealed record ResumedToken(TokenResponse Response, string UserId, DateTimeOffset ExpiresAt);
+    private sealed record ResumedToken(TokenResponse Response, string UserId, DateTimeOffset ExpiresAt, string ChallengeId);
 
     private TokenResponse CreateTokenResponse(ITurnContext turnContext)
     {

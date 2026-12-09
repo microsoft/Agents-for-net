@@ -225,6 +225,52 @@ public class A2AGrpcHostingTests
         Assert.Equal(task.Id, (await host.GetHttpTaskAsync(task.Id)).Id);
     }
 
+    [Theory]
+    [InlineData(A2AAgentTransportProtocol.HttpJson)]
+    [InlineData(A2AAgentTransportProtocol.JsonRpc)]
+    public async Task DeclaredHttpAgents_AreRoutedAndIsolated(string protocol)
+    {
+        await using var host = new GrpcHost(
+        [
+            new AgentSpec("FirstAgent", (protocol, "/first")),
+            new AgentSpec("SecondAgent", (protocol, "/second")),
+        ], requireAuth: true);
+        await host.StartAsync();
+        host.Http.DefaultRequestHeaders.Authorization = new("Bearer", "valid-alice");
+        async Task<AgentTask> SendAsync(string path)
+        {
+            var body = protocol == A2AAgentTransportProtocol.HttpJson ? (object)Request("private") :
+                new { jsonrpc = "2.0", id = "send", method = A2AMethods.SendMessage, @params = Request("private") };
+            using var response = await host.Http.PostAsync(
+                protocol == A2AAgentTransportProtocol.HttpJson ? path + "/message:send" : path, JsonContent(body));
+            response.EnsureSuccessStatusCode();
+            using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            var result = protocol == A2AAgentTransportProtocol.JsonRpc ? json.RootElement.GetProperty("result") : json.RootElement;
+            return result.GetProperty("task").Deserialize<AgentTask>(A2AJsonUtilities.DefaultOptions);
+        }
+        var first = await SendAsync("/first");
+        var second = await SendAsync("/second");
+        Assert.Equal("FirstAgent:alice:valid-alice", first.Status.Message.Parts[0].Text);
+        Assert.Equal("SecondAgent:alice:valid-alice", second.Status.Message.Parts[0].Text);
+        if (protocol == A2AAgentTransportProtocol.HttpJson)
+        {
+            using var denied = await host.Http.GetAsync($"/second/tasks/{first.Id}");
+            Assert.Equal(HttpStatusCode.NotFound, denied.StatusCode);
+        }
+        else
+        {
+            using var denied = await host.Http.PostAsync("/second", JsonContent(new
+            {
+                jsonrpc = "2.0",
+                id = "get",
+                method = A2AMethods.GetTask,
+                @params = new { id = first.Id },
+            }));
+            using var json = JsonDocument.Parse(await denied.Content.ReadAsStringAsync());
+            Assert.Equal(-32001, json.RootElement.GetProperty("error").GetProperty("code").GetInt32());
+        }
+    }
+
     [Fact]
     public async Task StreamingAndSubscription_KeepRequestScopesUntilCompletion()
     {
