@@ -22,11 +22,23 @@
     <InternalsVisibleTo Include="Microsoft.Agents.Hosting.AgentRunner.Tests" />
     <None Include="README.md" Pack="true" PackagePath="\" />
   </ItemGroup>
+  <Target Name="UseBuiltAgentRunnerBinariesForPublish" AfterTargets="ComputeResolvedFilesToPublishList"
+          Condition="'$(PackAsTool)' == 'true' and '$(NoBuild)' == 'true' and '$(RuntimeIdentifier)' == ''">
+    <!-- Preserve signatures applied to build outputs before tool packing invokes Publish. -->
+    <ItemGroup>
+      <_AgentRunnerPublishBinary Include="@(ResolvedFileToPublish)"
+                                Condition="'%(RelativePath)' == '$(TargetFileName)' or
+                                           ('$(UseAppHost)' == 'true' and '%(RelativePath)' == '$(AssemblyName)$(_NativeExecutableExtension)')" />
+      <ResolvedFileToPublish Remove="@(_AgentRunnerPublishBinary)" />
+      <ResolvedFileToPublish Include="@(_AgentRunnerPublishBinary->'$(OutDir)%(RelativePath)')"
+                             CopyToPublishDirectory="Always" />
+    </ItemGroup>
+  </Target>
   <Target Name="PackAgentRunnerExecutable" DependsOnTargets="PackTool"
           Condition="'$(PackAsTool)' == 'true' and '$(UseAppHost)' == 'true' and '$(RuntimeIdentifier)' == ''">
     <ItemGroup>
       <TfmSpecificPackageFile Include="$(PublishDir)$(AssemblyName)$(_NativeExecutableExtension)"
-                              PackagePath="tools\$(TargetFramework)\any\" />
+                              PackagePath="tools/$(TargetFramework)/any/" />
     </ItemGroup>
   </Target>
 </Project>
