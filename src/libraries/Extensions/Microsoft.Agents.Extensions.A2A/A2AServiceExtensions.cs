@@ -11,7 +11,9 @@ using Microsoft.Agents.Extensions.A2A.Errors;
 using Microsoft.Agents.Extensions.A2A.Hosting;
 using Microsoft.Agents.Extensions.A2A.Pipeline;
 using Microsoft.Agents.Hosting.AspNetCore;
+using Microsoft.Agents.Storage;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Metadata;
 using Microsoft.AspNetCore.Hosting;
@@ -57,20 +59,23 @@ public static class A2AServiceExtensions
             return;
         }
 
+        services.AddDataProtection();
         services.AddA2AAgent<A2AAdapter.AgentHandlerProxy>(new global::A2A.AgentCard
         {
             Capabilities = new AgentCapabilities { Streaming = true, PushNotifications = true },
             DefaultInputModes = ["application/json"],
             DefaultOutputModes = ["application/json"],
             Skills = [],
-        });
+        }, options => options.TaskAuthorizationFactory = _ => A2AAdapter.CurrentTaskAuthorization);
         services.TryAddSingleton(sp => new A2AAdapter(
             sp.GetRequiredService<ITaskStore>(),
             sp.GetRequiredService<ILoggerFactory>(),
             sp.GetRequiredService<ChannelEventNotifier>(),
             sp.GetService<A2AAdapterOptions>(),
             sp.GetService<IConfiguration>(),
-            (A2AServer)sp.GetRequiredService<IA2ARequestHandler>()));
+            (A2AServer)sp.GetRequiredService<IA2ARequestHandler>(),
+            sp.GetRequiredService<IStorage>(),
+            sp.GetRequiredService<IDataProtectionProvider>()));
         services.TryAddSingleton<A2AGrpcRequestInterceptor>();
         services.TryAddEnumerable(
             ServiceDescriptor.Singleton<IStartupFilter, A2AGrpcEndpointValidationStartupFilter>());

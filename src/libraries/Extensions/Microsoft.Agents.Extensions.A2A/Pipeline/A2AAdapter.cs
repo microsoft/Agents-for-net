@@ -22,6 +22,7 @@ using Microsoft.Agents.Extensions.A2A.ProtocolExtensions.InTaskAuthorization;
 using Microsoft.Agents.Hosting.AspNetCore;
 using Microsoft.Agents.Storage;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using System;
@@ -58,7 +59,6 @@ internal class A2AAdapter : ChannelAdapter, IAsyncDisposable
     private static readonly AsyncLocal<AgentRequestContext> _currentAgentContext = new();
     private static readonly AsyncLocal<A2AAdapter> _currentAdapter = new();
     private static readonly AsyncLocal<StrongBox<ITurnContext>> _currentTurn = new();
-    private static readonly A2AServerOptions _a2aServerOptions = new();
     private static readonly string _assemblyVersion = Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "1.0.0";
     private readonly ILoggerFactory _loggerFactory;
     private readonly ILogger<A2AServer> _a2aServerLogger;
@@ -66,11 +66,13 @@ internal class A2AAdapter : ChannelAdapter, IAsyncDisposable
     private readonly string _agentCardCacheControl;
     private readonly IConfiguration _configuration;
     private readonly Uri _grpcUrl;
+    private readonly IStorage _ownershipStorage;
+    private readonly IDataProtectionProvider _protectionProvider;
 
     /// <summary>
     /// Initializes an adapter with an in-memory A2A task store.
     /// </summary>
-    /// <param name="storage">The storage provider retained for compatibility with agent host registration.</param>
+    /// <param name="storage">The storage provider for task ownership records.</param>
     /// <param name="loggerFactory">The factory used to create adapter loggers.</param>
     /// <param name="a2aNotifier">The optional notifier for A2A channel events.</param>
     /// <param name="options">The optional A2A adapter options.</param>
@@ -81,7 +83,7 @@ internal class A2AAdapter : ChannelAdapter, IAsyncDisposable
         ChannelEventNotifier a2aNotifier = null,
         A2AAdapterOptions options = null,
         IConfiguration configuration = null)
-        : this(new InMemoryTaskStore(), loggerFactory, a2aNotifier, options, configuration)
+        : this(new InMemoryTaskStore(), loggerFactory, a2aNotifier, options, configuration, ownershipStorage: storage)
     {
     }
 
@@ -94,6 +96,8 @@ internal class A2AAdapter : ChannelAdapter, IAsyncDisposable
     /// <param name="options">The optional A2A adapter options.</param>
     /// <param name="configuration">The optional configuration used to compose Agent Cards.</param>
     /// <param name="server">The shared server used for task execution and push delivery.</param>
+    /// <param name="ownershipStorage">The shared storage for task ownership records.</param>
+    /// <param name="protectionProvider">Protects caller-bound list continuation tokens.</param>
     /// <exception cref="ArgumentNullException"><paramref name="taskStore"/> is <see langword="null"/>.</exception>
     public A2AAdapter(
         ITaskStore taskStore,
@@ -101,7 +105,9 @@ internal class A2AAdapter : ChannelAdapter, IAsyncDisposable
         ChannelEventNotifier a2aNotifier = null,
         A2AAdapterOptions options = null,
         IConfiguration configuration = null,
-        A2AServer server = null)
+        A2AServer server = null,
+        IStorage ownershipStorage = null,
+        IDataProtectionProvider protectionProvider = null)
         : base(loggerFactory.CreateLogger<A2AAdapter>())
     {
         AssertionHelpers.ThrowIfNull(taskStore, nameof(taskStore));
@@ -132,6 +138,8 @@ internal class A2AAdapter : ChannelAdapter, IAsyncDisposable
 
         _loggerFactory = loggerFactory;
         _taskStore = taskStore;
+        _ownershipStorage = ownershipStorage ?? new MemoryStorage();
+        _protectionProvider = protectionProvider ?? new EphemeralDataProtectionProvider();
         _a2aNotifier = a2aNotifier ?? new ChannelEventNotifier();
         _a2aServerLogger = loggerFactory.CreateLogger<A2AServer>();
         _agentCardCacheControl = $"public, max-age={(long)Math.Ceiling(adapterOptions.AgentCardCacheMaxAge.TotalSeconds)}";
@@ -139,7 +147,8 @@ internal class A2AAdapter : ChannelAdapter, IAsyncDisposable
         _grpcUrl = adapterOptions.GrpcUrl;
         _supportsPushNotifications = server != null;
         _server = server ?? new A2AServerWithoutExtendedAgentCard(
-            new AgentHandlerProxy(), _taskStore, _a2aNotifier, _a2aServerLogger, _a2aServerOptions);
+            new AgentHandlerProxy(), _taskStore, _a2aNotifier, _a2aServerLogger,
+            new A2AServerOptions { TaskAuthorizationFactory = _ => CurrentTaskAuthorization });
 
         OnTurnError = (turnContext, exception) =>
         {
@@ -307,6 +316,14 @@ internal class A2AAdapter : ChannelAdapter, IAsyncDisposable
     }
 
     private A2AServer CurrentRequestHandler => _server;
+
+    internal static ITaskAuthorization CurrentTaskAuthorization =>
+        _currentAgentContext.Value?.TaskAuthorization
+        ?? throw new InvalidOperationException("An A2A request context is not active.");
+
+    internal ITaskAuthorization CreateTaskAuthorization(ClaimsIdentity identity, IAgent agent) =>
+        new A2ATaskAuthorization(_ownershipStorage, _protectionProvider,
+            A2ACallerIdentity.GetId(identity), $"{agent.GetType().Assembly.GetName().Name}:{agent.GetType().FullName}");
 
     internal sealed class AgentHandlerProxy : IAgentHandler
     {
@@ -711,6 +728,8 @@ internal class A2AAdapter : ChannelAdapter, IAsyncDisposable
         A2ARequestContext extensionActivation,
         CancellationToken cancellationToken)
     {
+        await agentContext.TaskAuthorization.AuthorizeAsync(
+            request.TaskId, A2ATaskOperation.Continue, cancellationToken).ConfigureAwait(false);
         var task = await _taskStore.GetTaskAsync(request.TaskId, cancellationToken).ConfigureAwait(false)
             ?? throw new A2AException($"Task '{request.TaskId}' was not found.", A2AErrorCode.TaskNotFound);
         if (task.Status?.State != TaskState.AuthRequired
@@ -731,6 +750,7 @@ internal class A2AAdapter : ChannelAdapter, IAsyncDisposable
             ClientProvidedContextId = true,
             StreamingResponse = false,
             ExtensionActivation = extensionActivation,
+            TaskAuthorization = agentContext.TaskAuthorization,
         };
         var eventQueue = new AgentEventQueue();
         var activity = A2AActivity.ActivityFromMessage(agentContext.RequestId, task.Id, message);
@@ -818,6 +838,7 @@ internal class A2AAdapter : ChannelAdapter, IAsyncDisposable
         {
             Message = new Message
             {
+                Role = Role.User,
                 TaskId = request.TaskId,
                 ContextId = request.ContextId,
                 Extensions = [InTaskAuthorizationExtension.Uri],
@@ -880,6 +901,7 @@ class AgentRequestContext : IAgentHandler
     public HttpRequest HttpRequest { get; }
     public InTaskAuthorizationContext InTaskAuthorization { get; set; }
     public RequestContext CurrentContext { get; private set; }
+    public ITaskAuthorization TaskAuthorization { get; }
 
     public AgentRequestContext(HttpRequest httpRequest, A2AAdapter adapter, IAgent agent, ILogger logger)
     {
@@ -888,6 +910,7 @@ class AgentRequestContext : IAgentHandler
         Agent = agent;
         Authentication = A2ARequestAuthentication.Create(httpRequest);
         Identity = Authentication.Identity;
+        TaskAuthorization = adapter.CreateTaskAuthorization(Identity, agent);
         RequestId = httpRequest.HttpContext.TraceIdentifier ?? Guid.NewGuid().ToString();
         Logger = logger;
     }

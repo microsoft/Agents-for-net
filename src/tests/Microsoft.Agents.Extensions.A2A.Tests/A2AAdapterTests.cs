@@ -1358,6 +1358,7 @@ public class A2AAdapterTests
 
         var initialContext = CreateHttpContext(JsonSerializer.Serialize(CreateSendMessageRequest("context-in-task")));
         initialContext.Request.Headers[A2AExtensionsHeader] = InTaskAuthorizationExtension.Uri;
+        AuthenticateContext(initialContext, "agent-jwt");
         var initialResult = await record.Adapter.ProcessJsonRpcAsync(
             initialContext.Request,
             initialContext.Response,
@@ -1376,6 +1377,7 @@ public class A2AAdapterTests
             Params = JsonSerializer.SerializeToElement(new CancelTaskRequest { Id = initialTask.Id }),
         }));
         cancelContext.Request.Headers[A2AExtensionsHeader] = InTaskAuthorizationExtension.Uri;
+        AuthenticateContext(cancelContext, "agent-jwt");
         var cancelResult = await record.Adapter.ProcessJsonRpcAsync(
             cancelContext.Request,
             cancelContext.Response,
@@ -1425,6 +1427,7 @@ public class A2AAdapterTests
 
         var initialContext = CreateHttpContext(JsonSerializer.Serialize(CreateSendMessageRequest("unvalidated-route-oauth")));
         initialContext.Request.Headers[A2AExtensionsHeader] = InTaskAuthorizationExtension.Uri;
+        AuthenticateContext(initialContext, "agent-jwt");
         var initialResult = await record.Adapter.ProcessJsonRpcAsync(
             initialContext.Request,
             initialContext.Response,
@@ -1504,6 +1507,7 @@ public class A2AAdapterTests
 
         var initialContext = CreateHttpContext(JsonSerializer.Serialize(CreateSendMessageRequest("route-oauth-context")));
         initialContext.Request.Headers[A2AExtensionsHeader] = InTaskAuthorizationExtension.Uri;
+        AuthenticateContext(initialContext, "agent-jwt");
         var initialResult = await record.Adapter.ProcessJsonRpcAsync(
             initialContext.Request,
             initialContext.Response,
@@ -1671,6 +1675,7 @@ public class A2AAdapterTests
 
         var initialContext = CreateHttpContext(JsonSerializer.Serialize(CreateSendMessageRequest("context-in-task")));
         initialContext.Request.Headers[A2AExtensionsHeader] = InTaskAuthorizationExtension.Uri;
+        AuthenticateContext(initialContext, "agent-jwt");
 
         var initialResult = await record.Adapter.ProcessJsonRpcAsync(initialContext.Request, initialContext.Response, record.Agent, CancellationToken.None);
         await initialResult.ExecuteAsync(initialContext);
@@ -1852,6 +1857,7 @@ public class A2AAdapterTests
             {
                 Message = new Message
                 {
+                    Role = Role.User,
                     ContextId = "context-1234",
                     Parts = [new Part() { Text = "Hello" }]
                 },
@@ -1913,6 +1919,7 @@ public class A2AAdapterTests
         {
             Message = new Message
             {
+                Role = Role.User,
                 ContextId = "context-forwarding",
                 Parts = [new Part { Text = "Hello" }],
             },
@@ -1964,6 +1971,7 @@ public class A2AAdapterTests
             sendRequest.Method = A2AMethods.SendStreamingMessage;
         }
         var sendContext = CreateHttpContext(JsonSerializer.Serialize(sendRequest));
+        AuthenticateContext(sendContext, "agent-jwt");
         var sendExecution = ExecuteRequestAsync(adapter, agent, sendContext, mappedEndpoint, CancellationToken.None);
         try
         {
@@ -1981,6 +1989,7 @@ public class A2AAdapterTests
                 Method = A2AMethods.CancelTask,
                 Params = JsonSerializer.SerializeToElement(new CancelTaskRequest { Id = agent.TaskId }),
             }));
+            AuthenticateContext(cancelContext, "agent-jwt");
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
             cancelContext.RequestAborted = timeout.Token;
 
@@ -2325,6 +2334,7 @@ public class A2AAdapterTests
             {
                 Message = new Message
                 {
+                    Role = Role.User,
                     ContextId = contextId,
                     Parts = [new Part() { Text = "Hello" }]
                 },

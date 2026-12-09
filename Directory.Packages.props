@@ -53,7 +53,7 @@
     <PackageVersion Include="Microsoft.Extensions.Http" Version="$(Microsoft_Extentions_PkgVer)" />
     <PackageVersion Include="Microsoft.Extensions.Diagnostics.HealthChecks" Version="$(Microsoft_Extentions_PkgVer)" />
     <PackageVersion Include="Microsoft.Extensions.FileProviders.Embedded" Version="$(Microsoft_Extentions_PkgVer)" />
-    <PackageVersion Include="System.Text.Json" Version="$(Microsoft_System_PkgVer)" />
+    <PackageVersion Include="System.Text.Json" Version="10.0.15" />
     <PackageVersion Include="System.Memory.Data" Version="$(Microsoft_System_PkgVer)" />
     <PackageVersion Include="System.Runtime.Caching" Version="$(Microsoft_System_PkgVer)" />
     <PackageVersion Include="System.Configuration.ConfigurationManager" Version="$(Microsoft_System_PkgVer)" />
@@ -88,7 +88,7 @@
     <PackageVersion Include="xunit.v3.core" Version="$(Xunit_v3_PackageVersion)" />
     <PackageVersion Include="xunit.v3.extensibility.core" Version="$(Xunit_v3_PackageVersion)" />
     <!-- SDK Core -->
-    <PackageVersion Include="Microsoft.Bcl.AsyncInterfaces" Version="$(Microsoft_Bcl_PkgVer)" />
+    <PackageVersion Include="Microsoft.Bcl.AsyncInterfaces" Version="10.0.15" />
     <PackageVersion Include="Microsoft.Bcl.Memory" Version="$(Microsoft_Bcl_PkgVer)" />
     <PackageVersion Include="Microsoft.Bcl.TimeProvider" Version="$(Microsoft_Bcl_PkgVer)" />
     <PackageVersion Include="Azure.Identity" Version="1.21.0" />
@@ -156,9 +156,9 @@
     <!-- A365 -->
     <PackageVersion Include="Microsoft.Agents.A365.Notifications" Version="1.1.14-preview" />
     <!-- A2A -->
-    <PackageVersion Include="A2A.AspNetCore" Version="1.0.0-preview4" />
-    <PackageVersion Include="A2A" Version="1.0.0-preview4" />
-    <PackageVersion Include="A2A.Grpc.AspNetCore" Version="1.0.0-preview4" />
-    <PackageVersion Include="A2A.Grpc" Version="1.0.0-preview4" />
+    <PackageVersion Include="A2A.AspNetCore" Version="1.0.0-preview5" />
+    <PackageVersion Include="A2A" Version="1.0.0-preview5" />
+    <PackageVersion Include="A2A.Grpc.AspNetCore" Version="1.0.0-preview5" />
+    <PackageVersion Include="A2A.Grpc" Version="1.0.0-preview5" />
   </ItemGroup>
 </Project>

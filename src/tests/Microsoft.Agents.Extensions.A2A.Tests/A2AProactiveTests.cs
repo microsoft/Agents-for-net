@@ -357,7 +357,13 @@ public class A2AProactiveTests
 
         public async Task RegisterPushAsync(string taskId)
         {
-            using var scope = Adapter.BeginRequest(new DefaultHttpContext(), Agent);
+            var context = new DefaultHttpContext
+            {
+                User = new ClaimsPrincipal(new ClaimsIdentity(
+                    [new Claim(ClaimTypes.NameIdentifier, "fixture-owner")], "Test")),
+            };
+            using var scope = Adapter.BeginRequest(context, Agent);
+            await A2AAdapter.CurrentTaskAuthorization.OnTaskCreatedAsync(taskId);
             await A2AAdapter.RequestHandlerProxy.CreateTaskPushNotificationConfigAsync(new TaskPushNotificationConfig
             {
                 TaskId = taskId,
