@@ -16,6 +16,64 @@ namespace Microsoft.Agents.Hosting.AgentRunner.Tests;
 public class AgentRunnerPackageTests
 {
     [Fact]
+    public async Task ToolPackage_PreservesPostBuildBinaryChanges()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"runner-signed-package-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var assembly = typeof(AgentRunnerPackageTests).Assembly;
+            var project = assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
+                .Single(attribute => attribute.Key == "AgentRunnerProjectPath").Value!;
+            var configuration = assembly.GetCustomAttribute<AssemblyConfigurationAttribute>()!.Configuration;
+            var output = await RunAsync("dotnet", Path.GetDirectoryName(project)!,
+                "msbuild", project, "-nologo", $"-p:Configuration={configuration}",
+                "-p:TargetFramework=net10.0", "-getProperty:TargetDir");
+            Assert.True(output.ExitCode == 0, output.Output);
+
+            var binaries = Path.Combine(directory, "bin");
+            Directory.CreateDirectory(binaries);
+            foreach (var file in Directory.GetFiles(output.Output.Trim()))
+            {
+                File.Copy(file, Path.Combine(binaries, Path.GetFileName(file)));
+            }
+
+            var files = new[]
+            {
+                "Microsoft.Agents.Hosting.AgentRunner.dll",
+                OperatingSystem.IsWindows() ? "Microsoft.Agents.Hosting.AgentRunner.exe" : "Microsoft.Agents.Hosting.AgentRunner",
+            };
+            foreach (var file in files)
+            {
+                // Signing changes the built binaries without changing their intermediate copies.
+                await using var stream = File.Open(Path.Combine(binaries, file), FileMode.Append);
+                await stream.WriteAsync(new byte[] { 0x53, 0x49, 0x47, 0x4e });
+            }
+            var expected = files.ToDictionary(file => file, file => File.ReadAllBytes(Path.Combine(binaries, file)));
+
+            var feed = Path.Combine(directory, "feed");
+            var pack = await RunAsync("dotnet", Path.GetDirectoryName(project)!,
+                "pack", project, "--no-build", "--no-restore", "-c", configuration,
+                $"-p:OutDir={binaries}{Path.DirectorySeparatorChar}", "-o", feed);
+            Assert.True(pack.ExitCode == 0, pack.Output);
+            using var package = ZipFile.OpenRead(Directory.GetFiles(feed, "*.nupkg").Single());
+            foreach (var file in files)
+            {
+                var entry = package.GetEntry($"tools/net10.0/any/{file}");
+                Assert.NotNull(entry);
+                await using var payload = entry.Open();
+                using var contents = new MemoryStream();
+                await payload.CopyToAsync(contents);
+                Assert.Equal(expected[file], contents.ToArray());
+            }
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task ToolPackage_InstallsAndRunsCompletePayload()
     {
         var directory = Path.Combine(Path.GetTempPath(), $"runner-package-{Guid.NewGuid():N}");
