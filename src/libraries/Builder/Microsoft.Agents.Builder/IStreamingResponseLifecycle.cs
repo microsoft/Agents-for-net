@@ -70,9 +70,15 @@ public interface IStreamingResponseLifecycle
     /// A second registration must be rejected.
     /// </remarks>
     /// <param name="finalizer">The asynchronous per-sequence policy, which also handles a null final answer.</param>
+    /// <param name="intermediateSender">
+    /// Optional sender for this sequence's intermediate activities. It must use the normal turn-context
+    /// pipeline and return its acknowledgement. Reset and successful discard clear this sender.
+    /// </param>
     /// <exception cref="System.ArgumentNullException">The finalizer is null.</exception>
     /// <exception cref="System.InvalidOperationException">The sequence is ending/ended or already has an owner.</exception>
-    void RegisterFinalizer(Func<StreamingResponseFinalizationContext, CancellationToken, Task> finalizer);
+    void RegisterFinalizer(
+        Func<StreamingResponseFinalizationContext, CancellationToken, Task> finalizer,
+        Func<IActivity, CancellationToken, Task<ResourceResponse>>? intermediateSender = null);
 
     /// <summary>
     /// Records an application failure for the current sequence's attached ending policy.

@@ -44,7 +44,7 @@ public sealed partial class TeamsPlan
     /// </summary>
     internal void Attach(IStreamingResponseLifecycle lifecycle)
     {
-        lifecycle.RegisterFinalizer(FinalizeResponseAsync);
+        lifecycle.RegisterFinalizer(FinalizeResponseAsync, SendAnswerAsync);
         _attached = true;
     }
 
@@ -231,11 +231,19 @@ public sealed partial class TeamsPlan
                 }
                 else
                 {
-                    ResourceResponse response;
+                    (ResourceResponse Response, string Operation) sent = default;
                     try
                     {
-                        response = await finalization.SendAsync(
-                            token => completion ? PostAsync(activity, true, token) : SendAnswerAsync(activity, token),
+                        await finalization.SendAsync(
+                            async token =>
+                            {
+                                if (!completion)
+                                {
+                                    return await SendAnswerAsync(activity, token).ConfigureAwait(false);
+                                }
+                                sent = await PostAsync(activity, true, token).ConfigureAwait(false);
+                                return sent.Response;
+                            },
                             cancellationToken).ConfigureAwait(false);
                     }
                     catch (ErrorResponseException error) when (
@@ -244,14 +252,9 @@ public sealed partial class TeamsPlan
                     {
                         // Only this definite streaming-timeout rejection allows an answer edit.
                         // Never retry with another answer POST or treat the edit as Plan completion.
-                        response = await UpdateAnswerAsync(finalization, activity, cancellationToken).ConfigureAwait(false);
-                        completion = false;
+                        await UpdateAnswerAsync(finalization, activity, cancellationToken).ConfigureAwait(false);
                     }
-
-                    if (completion && response != null)
-                    {
-                        Sent?.Invoke(this, new TeamsPlanSentEventArgs(response));
-                    }
+                    NotifySent(sent.Response, sent.Operation);
                 }
             }
         }
@@ -298,9 +301,9 @@ public sealed partial class TeamsPlan
     {
         // The single-send API synthesizes an empty response for suppressed sends. The batch API
         // preserves "no response", so suppression is not mistaken for an answer acknowledgement.
-        var responses = await _turnContext.SendPlanActivityAsync(
+        var sent = await _turnContext.SendPlanActivityAsync(
             activity, GetConversationReference(), null, cancellationToken).ConfigureAwait(false);
-        return responses?.FirstOrDefault();
+        return sent.Response;
     }
 
     /// <summary>

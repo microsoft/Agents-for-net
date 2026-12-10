@@ -234,6 +234,19 @@ interface; adding this capability does not change `IStreamingResponse`'s
 required implementation surface. Existing non-attached delivery behavior
 remains unchanged.
 
+Registration can also supply an intermediate sender for that sequence. It
+receives only the writer's own intermediate activities, including timer-driven
+content updates, and must send them through the normal turn-context pipeline.
+Reset and successful discard clear it with the finalizer. This allows an
+extension to keep intermediate and final output on the same saved conversation
+binding without retargeting unrelated sends or recognizing activities by their
+wire metadata. An ordinary outgoing hook alone cannot reliably identify which
+writer sequence produced an intermediate activity.
+
+For attachment-only answers on an established stream, the final activity has
+no placeholder text and its stream result reflects the ending outcome:
+success for normal completion, error for a recorded fault or cancellation.
+
 ```mermaid
 sequenceDiagram
     participant Feature

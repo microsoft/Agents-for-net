@@ -20,6 +20,7 @@ internal partial class StreamingResponse : IStreamingResponseLifecycle
     private sealed class ResponseSequence
     {
         internal Func<StreamingResponseFinalizationContext, CancellationToken, Task> Finalizer;
+        internal Func<IActivity, CancellationToken, Task<ResourceResponse>> IntermediateSender;
         internal StreamingResponseFinalizationContext Finalization;
         internal Exception Failure;
         internal bool Finalizing;
@@ -60,7 +61,9 @@ internal partial class StreamingResponse : IStreamingResponseLifecycle
     }
 
     /// <inheritdoc/>
-    public void RegisterFinalizer(Func<StreamingResponseFinalizationContext, CancellationToken, Task> finalizer)
+    public void RegisterFinalizer(
+        Func<StreamingResponseFinalizationContext, CancellationToken, Task> finalizer,
+        Func<IActivity, CancellationToken, Task<ResourceResponse>> intermediateSender = null)
     {
         AssertionHelpers.ThrowIfNull(finalizer, nameof(finalizer));
         lock (this)
@@ -74,6 +77,7 @@ internal partial class StreamingResponse : IStreamingResponseLifecycle
                 throw new InvalidOperationException("The response sequence already has a final-delivery owner.");
             }
             _streamLifetime.Finalizer = finalizer;
+            _streamLifetime.IntermediateSender = intermediateSender;
         }
     }
 
@@ -259,6 +263,11 @@ internal partial class StreamingResponse : IStreamingResponseLifecycle
             {
                 // Cards are real answer content; they do not need an invented text placeholder.
                 activity.Text = null;
+                if (activity.GetStreamingEntity() is StreamInfo cardStream)
+                {
+                    cardStream.StreamResult = reason == StreamingResponseEndReason.Completed
+                        ? StreamResults.Success : StreamResults.Error;
+                }
             }
             if (activity != null && (!started || unacknowledgedStream))
             {
@@ -388,7 +397,9 @@ internal partial class StreamingResponse : IStreamingResponseLifecycle
     {
         var streaming = activity.GetStreamingEntity() != null;
         sequence.StreamSendAttempted |= streaming;
-        var response = await _context.SendActivityAsync(activity, cancellationToken).ConfigureAwait(false);
+        var response = sequence.IntermediateSender == null
+            ? await _context.SendActivityAsync(activity, cancellationToken).ConfigureAwait(false)
+            : await sequence.IntermediateSender(activity, cancellationToken).ConfigureAwait(false);
         lock (this)
         {
             if (streaming && !string.IsNullOrEmpty(response?.Id))

@@ -5,6 +5,8 @@ using Microsoft.Agents.Builder.Testing;
 using Microsoft.Agents.Core.Models;
 using Moq;
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
@@ -159,6 +161,54 @@ namespace Microsoft.Agents.Builder.Tests
             Assert.Equal(2, response.Length);
             Assert.Equal("message1", response[0].Id);
             Assert.Equal("message2", response[1].Id);
+        }
+
+        [Fact]
+        public async Task ScopedSend_DecoratesThePostHookBatchWithoutAffectingNestedOrLaterSends()
+        {
+            var delivered = new List<IActivity>();
+            using var context = new TurnContext(new SimpleAdapter(activities =>
+                delivered.AddRange(activities.Select(activity => activity.Clone()))), new Activity());
+            context.OnSendActivities(async (turn, activities, next) =>
+            {
+                if (activities[0].Text == "Answer.")
+                {
+                    await turn.SendActivityAsync("Nested.");
+                    activities[0] = activities[0].Clone();
+                    activities[0].Text = "Replacement.";
+                    activities.Add(new Activity { Type = ActivityTypes.Message, Text = "Added." });
+                }
+                return await next();
+            });
+
+            var responses = await TurnContext.SendActivitiesWithHandlerAsync(
+                context, [new Activity { Type = ActivityTypes.Message, Text = "Answer." }],
+                (_, activities, next) =>
+                {
+                    activities[0].Text += " Bound.";
+                    return next();
+                });
+            await context.SendActivityAsync("Later.");
+
+            Assert.Equal(new[] { "Nested.", "Replacement. Bound.", "Added.", "Later." },
+                delivered.Select(activity => activity.Text));
+            Assert.Equal(2, responses.Length);
+            Assert.True(context.Responded);
+        }
+
+        [Fact]
+        public async Task ScopedSend_OutgoingSuppressionSkipsTheTerminalHandler()
+        {
+            using var context = new TurnContext(new SimpleAdapter((IActivity[] _) =>
+                Assert.Fail("A suppressed batch must not reach the adapter.")), new Activity());
+            context.OnSendActivities((_, _, _) => Task.FromResult(Array.Empty<ResourceResponse>()));
+
+            var responses = await TurnContext.SendActivitiesWithHandlerAsync(
+                context, [new Activity { Type = ActivityTypes.Message, Text = "Answer." }],
+                (_, _, _) => throw new InvalidOperationException("The terminal handler must not run."));
+
+            Assert.Empty(responses);
+            Assert.False(context.Responded);
         }
 
         [Fact]

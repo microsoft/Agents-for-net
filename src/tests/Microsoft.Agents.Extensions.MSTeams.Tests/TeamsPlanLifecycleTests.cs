@@ -243,6 +243,110 @@ public partial class TeamsPlanTests
         Assert.Equal(new[] { "stop" }, PlanOperations(environment.Requests));
     }
 
+    [Theory]
+    [InlineData("remove", TeamsPlanTerminalReason.Stopped)]
+    [InlineData("stop", TeamsPlanTerminalReason.Stopped)]
+    [InlineData("error", TeamsPlanTerminalReason.Error)]
+    [InlineData("clone", TeamsPlanTerminalReason.Completed)]
+    [InlineData("replace", TeamsPlanTerminalReason.Stopped)]
+    public async Task AttachedPlan_CompletionTracksTheAcknowledgedPostHookOperation(
+        string change, TeamsPlanTerminalReason expected)
+    {
+        using var environment = new PlanEnvironment();
+        environment.Context.OnSendActivities((_, activities, next) =>
+        {
+            var answer = activities[0];
+            if (answer.Type == ActivityTypes.Message)
+            {
+                var entity = answer.Entities.OfType<PlanInfoEntity>().Single();
+                if (change == "remove")
+                {
+                    answer.Entities.Remove(entity);
+                }
+                else if (change is "clone" or "replace")
+                {
+                    activities[0] = answer.Clone();
+                    if (change == "replace")
+                    {
+                        activities[0].Entities.Clear();
+                    }
+                }
+                else
+                {
+                    entity.PlanType = change == "stop" ? PlanTypes.Stop : PlanTypes.Error;
+                }
+            }
+            return next();
+        });
+        var response = environment.Context.StreamingResponse;
+        var plan = response.AttachTeamsPlan(environment.Context);
+        var completions = new List<ResourceResponse>();
+        plan.Sent += (_, args) =>
+        {
+            if (args.Response != null)
+            {
+                completions.Add(args.Response);
+            }
+        };
+        await plan.StartAsync([NewStep()]);
+        response.QueueTextChunk("Answer.");
+        plan.RequestCompletion();
+
+        await response.EndStreamAsync();
+
+        Assert.Equal(expected, plan.TerminalReason);
+        Assert.Equal(change == "clone", plan.CompletionAcknowledged);
+        Assert.Equal(change == "clone" ? 1 : 0, completions.Count);
+        Assert.Equal(StreamingResponseDeliveryStatus.Acknowledged, plan.AnswerDelivery.Status);
+        Assert.Equal(change switch
+        {
+            "clone" => new[] { "start", "complete" },
+            "error" => new[] { "start", "error" },
+            _ => new[] { "start", "stop" }
+        }, PlanOperations(environment.Requests));
+    }
+
+    [Fact]
+    public async Task AttachedPlan_CompletionUsesItsOwnAcknowledgementAfterAHookPrependsAMessage()
+    {
+        using var environment = new PlanEnvironment(request => Response(HttpStatusCode.OK,
+            ProtocolJsonSerializer.ToObject<Activity>(request.Body).Text == "Added."
+                ? """{"id":"added-message"}""" : """{"id":"answer-message"}"""));
+        environment.Context.OnSendActivities((_, activities, next) =>
+        {
+            if (activities[0].Type == ActivityTypes.Message)
+            {
+                var extra = activities[0].Clone();
+                extra.Text = "Added.";
+                extra.Entities.Clear();
+                activities.Insert(0, extra);
+            }
+            return next();
+        });
+        var response = environment.Context.StreamingResponse;
+        var plan = response.AttachTeamsPlan(environment.Context, new PlanOptions
+        {
+            ConversationId = "conversation",
+            ReplyToId = "original-prompt"
+        });
+        ResourceResponse completion = null;
+        plan.Sent += (_, args) => completion = args.Response;
+        response.QueueTextChunk("Answer.");
+        plan.RequestCompletion();
+
+        await response.EndStreamAsync();
+
+        Assert.True(plan.CompletionAcknowledged);
+        Assert.Equal("answer-message", plan.AnswerDelivery.Response.Id);
+        Assert.Equal("answer-message", completion.Id);
+        var answer = Assert.Single(environment.Requests, request => IsMessagePost(request) &&
+            ProtocolJsonSerializer.ToObject<Activity>(request.Body).Text == "Answer.");
+        Assert.Equal("/teams/v3/conversations/conversation/activities/original-prompt", answer.Uri.AbsolutePath);
+        var added = Assert.Single(environment.Requests, request =>
+            ProtocolJsonSerializer.ToObject<Activity>(request.Body).Text == "Added.");
+        Assert.Equal("/teams/v3/conversations/conversation/activities/prompt", added.Uri.AbsolutePath);
+    }
+
     [Fact]
     public async Task AttachedPlan_OrdinaryEndingDeliversOneComposedCompletion()
     {
@@ -331,6 +435,7 @@ public partial class TeamsPlanTests
                 additional.Text = "Added.";
                 additional.Attachments.Clear();
                 activities.Add(additional);
+                activities[0] = activities[0].Clone();
             }
             return await next();
         });
@@ -379,6 +484,71 @@ public partial class TeamsPlanTests
         Assert.Equal(continuation ? Array.Empty<string>() : new[] { "stop" }, operations);
         Assert.False(plan.CompletionAcknowledged);
         Assert.Equal(StreamingResponseDeliveryStatus.Acknowledged, plan.AnswerDelivery.Status);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AttachedPlan_RestoredIntermediateUpdatesUseOnlyTheirSequencesSavedPrompt(bool completion)
+    {
+        var adapter = new TrackingConnectorAdapter();
+        using var environment = new PlanEnvironment(incoming: Incoming("later-event"), adapter: adapter);
+        var response = environment.Context.StreamingResponse;
+        response.Interval = 10;
+        var contentSent = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var intercepted = false;
+        environment.Context.OnSendActivities(async (context, activities, next) =>
+        {
+            if (!intercepted && activities[0].GetStreamingEntity()?.StreamType == StreamTypes.Informative)
+            {
+                intercepted = true;
+                await context.SendActivityAsync("Nested.");
+                var added = activities[0].Clone();
+                added.Text = "Added.";
+                activities.Add(added);
+                activities[0] = activities[0].Clone();
+            }
+            var responses = await next();
+            if (activities[0].GetStreamingEntity()?.StreamType == StreamTypes.Streaming)
+            {
+                contentSent.TrySetResult(true);
+            }
+            return responses;
+        });
+        var plan = response.AttachTeamsPlan(environment.Context, new PlanOptions
+        {
+            ConversationId = "conversation",
+            ReplyToId = "original-prompt"
+        });
+        await response.QueueInformativeUpdateAsync("Thinking...");
+        response.QueueTextChunk("Answer.");
+        await contentSent.Task.WaitAsync(TimeSpan.FromSeconds(5), TimeProvider.System);
+        if (completion)
+        {
+            plan.RequestCompletion();
+        }
+        else
+        {
+            plan.RequestContinuation();
+        }
+
+        await response.EndStreamAsync();
+
+        var output = adapter.Activities.Where(activity => activity.Text is "Thinking..." or "Answer.").ToArray();
+        Assert.Equal(3, output.Length);
+        Assert.All(output, activity => Assert.Equal("original-prompt", activity.ReplyToId));
+        Assert.All(adapter.Activities.Where(activity => activity.Text is "Nested." or "Added."),
+            activity => Assert.Equal("later-event", activity.ReplyToId));
+        Assert.All(environment.Requests.Where(request => request.Method == HttpMethod.Post &&
+            ProtocolJsonSerializer.ToObject<Activity>(request.Body).Text is "Thinking..." or "Answer."),
+            request => Assert.Equal("/teams/v3/conversations/conversation/activities/original-prompt", request.Uri.AbsolutePath));
+
+        await response.ResetAsync();
+        await response.QueueInformativeUpdateAsync("Next sequence.");
+        response.AddAttachment(new Attachment { ContentType = "text/plain", Content = "Card." });
+        await response.EndStreamAsync();
+        Assert.Equal("later-event", Assert.Single(adapter.Activities,
+            activity => activity.Text == "Next sequence.").ReplyToId);
     }
 
     [Theory]
@@ -528,13 +698,19 @@ public partial class TeamsPlanTests
         Assert.Equal(StreamingResponseDeliveryStatus.NotSent, plan.AnswerDelivery.Status);
     }
 
-    [Fact]
-    public async Task AttachedPlan_CardOnlyCompletionDoesNotInventTextOrAnUnstartedStream()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AttachedPlan_CardOnlyCompletionDoesNotInventTextOrAnUnstartedStream(bool informative)
     {
         using var environment = new PlanEnvironment();
         var response = environment.Context.StreamingResponse;
         var plan = response.AttachTeamsPlan(environment.Context);
         await plan.StartAsync([NewStep()]);
+        if (informative)
+        {
+            await response.QueueInformativeUpdateAsync("Thinking...");
+        }
         response.AddAttachment(new Attachment { ContentType = "text/plain", Content = "Card." });
         plan.RequestCompletion();
 
@@ -542,7 +718,14 @@ public partial class TeamsPlanTests
 
         var final = ProtocolJsonSerializer.ToObject<Activity>(Assert.Single(environment.Requests, IsMessagePost).Body);
         Assert.Null(final.Text);
-        Assert.Null(final.GetStreamingEntity());
+        if (informative)
+        {
+            Assert.Equal(StreamResults.Success, final.GetStreamingEntity().StreamResult);
+        }
+        else
+        {
+            Assert.Null(final.GetStreamingEntity());
+        }
         Assert.Single(final.Attachments);
         Assert.True(plan.CompletionAcknowledged);
     }

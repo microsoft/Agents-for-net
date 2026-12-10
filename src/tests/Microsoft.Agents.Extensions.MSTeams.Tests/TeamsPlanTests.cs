@@ -546,8 +546,10 @@ public partial class TeamsPlanTests
         var writer = new Mock<IStreamingResponse>();
         Func<StreamingResponseFinalizationContext, CancellationToken, Task> finalize = null;
         writer.As<IStreamingResponseLifecycle>().Setup(response => response.RegisterFinalizer(
-            It.IsAny<Func<StreamingResponseFinalizationContext, CancellationToken, Task>>()))
-            .Callback((Func<StreamingResponseFinalizationContext, CancellationToken, Task> handler) => finalize = handler);
+            It.IsAny<Func<StreamingResponseFinalizationContext, CancellationToken, Task>>(),
+            It.IsAny<Func<IActivity, CancellationToken, Task<ResourceResponse>>>()))
+            .Callback((Func<StreamingResponseFinalizationContext, CancellationToken, Task> handler,
+                Func<IActivity, CancellationToken, Task<ResourceResponse>> _) => finalize = handler);
         writer.Setup(response => response.EndStreamAsync(It.IsAny<CancellationToken>()))
             .Returns(async (CancellationToken token) =>
             {

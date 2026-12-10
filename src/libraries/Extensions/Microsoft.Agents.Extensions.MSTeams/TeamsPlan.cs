@@ -228,12 +228,9 @@ public sealed partial class TeamsPlan
         {
             throw ExceptionHelper.GenerateException<InvalidOperationException>(ErrorHelper.PlanAttachedCompletionRequired, null);
         }
-        var response = await PostAsync(PrepareCompletion(message), completion: true, cancellationToken).ConfigureAwait(false);
-        if (response != null)
-        {
-            Sent?.Invoke(this, new TeamsPlanSentEventArgs(response));
-        }
-        return response ?? new ResourceResponse();
+        var sent = await PostAsync(PrepareCompletion(message), completion: true, cancellationToken).ConfigureAwait(false);
+        NotifySent(sent.Response, sent.Operation);
+        return sent.Response ?? new ResourceResponse();
     }
 
     /// <summary>
@@ -337,11 +334,8 @@ public sealed partial class TeamsPlan
             Type = ActivityTypes.Typing,
             Entities = [new PlanInfoEntity { PlanType = operation, Steps = steps?.ToList() }]
         }.Clone();
-        var response = await PostAsync(activity, completion: false, cancellationToken).ConfigureAwait(false);
-        if (response != null)
-        {
-            Sent?.Invoke(this, new TeamsPlanSentEventArgs(null));
-        }
+        var sent = await PostAsync(activity, completion: false, cancellationToken).ConfigureAwait(false);
+        NotifySent(sent.Response, sent.Operation);
     }
 
     /// <summary>
@@ -387,12 +381,15 @@ public sealed partial class TeamsPlan
         return reference;
     }
 
-    private async Task<ResourceResponse> PostAsync(IActivity activity, bool completion, CancellationToken cancellationToken)
+    private async Task<(ResourceResponse Response, string Operation)> PostAsync(
+        IActivity activity, bool completion, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         // Serialize progress and terminal sends so a successful terminal operation cannot
         // be followed by an update that was already waiting to send.
         await _sendLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        ResourceResponse response = null;
+        string acknowledgedOperation = null;
         try
         {
             var operation = activity.Entities?.OfType<PlanInfoEntity>().FirstOrDefault()?.PlanType.Value;
@@ -411,32 +408,31 @@ public sealed partial class TeamsPlan
                 sendReplyChain = (outgoing, token) =>
                     SendReplyChainAsync(replyChain, outgoing, token);
             }
-            var responses = await _turnContext.SendPlanActivityAsync(
+            var sent = await _turnContext.SendPlanActivityAsync(
                 activity,
                 GetConversationReference(),
                 sendReplyChain,
                 cancellationToken).ConfigureAwait(false);
-            var response = responses?.FirstOrDefault();
+            response = sent.Response;
             if (response != null)
             {
                 // Hooks may suppress delivery. Only a returned acknowledgement advances Plan state.
-                _planOutputSent = true;
-                operation = activity.Entities?.OfType<PlanInfoEntity>().FirstOrDefault()?.PlanType.Value;
-                if (completion)
+                acknowledgedOperation = sent.Operation;
+                _planOutputSent |= acknowledgedOperation != null;
+                if (acknowledgedOperation == "complete")
                 {
                     TerminalReason = TeamsPlanTerminalReason.Completed;
                     CompletionAcknowledged = true;
                 }
-                else if (operation == "stop")
+                else if (acknowledgedOperation == "stop")
                 {
                     TerminalReason = TeamsPlanTerminalReason.Stopped;
                 }
-                else if (operation == "error")
+                else if (acknowledgedOperation == "error")
                 {
                     TerminalReason = TeamsPlanTerminalReason.Error;
                 }
             }
-            return response;
         }
         catch (Exception exception)
         {
@@ -459,6 +455,15 @@ public sealed partial class TeamsPlan
                     _turnContext.Adapter?.Logger?.LogWarning(callbackError, "A Plan user-stop cancellation callback failed.");
                 }
             }
+        }
+        return (response, acknowledgedOperation);
+    }
+
+    private void NotifySent(ResourceResponse response, string operation)
+    {
+        if (response != null && operation is "start" or "continue" or "complete" or "stop" or "error")
+        {
+            Sent?.Invoke(this, new TeamsPlanSentEventArgs(operation == "complete" ? response : null));
         }
     }
 
