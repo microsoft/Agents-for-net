@@ -126,4 +126,9 @@
     <Project Path="tests/Microsoft.Agents.TeamsApiDrift.Tests/Microsoft.Agents.TeamsApiDrift.Tests.csproj" />
     <Project Path="tests/Microsoft.Agents.TestSupport/Microsoft.Agents.TestSupport.csproj" />
   </Folder>
+  <Folder Name="/Tests/AgentRunnerFixtures/">
+    <Project Path="tests/Microsoft.Agents.Hosting.AgentRunner.Tests/Fixtures/Agent/Agent.csproj" />
+    <Project Path="tests/Microsoft.Agents.Hosting.AgentRunner.Tests/Fixtures/PrivateDependency/PrivateDependency.csproj" />
+    <Project Path="tests/Microsoft.Agents.Hosting.AgentRunner.Tests/Fixtures/Providers/Providers.csproj" />
+  </Folder>
 </Solution>

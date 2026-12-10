@@ -21,6 +21,28 @@ namespace Microsoft.Agents.Builder.Tests.App
         private const string TestUserName = "Test User";
         private const string TestConversationId = "test-conversation-id";
 
+        [Fact]
+        public void Conversation_DoesNotPromoteUnvalidatedClaimsToTrustedOutboundIdentity()
+        {
+            var identity = new ClaimsIdentity([new Claim("aud", TestAgentClientId)]);
+            var conversation = new Conversation(identity, new ConversationReference());
+
+            Assert.Empty(conversation.Identity.Claims);
+            Assert.False(conversation.Identity.IsAuthenticated);
+        }
+
+        [Fact]
+        public void Conversation_RoundTripPreservesTrustedAuthentication()
+        {
+            var identity = new ClaimsIdentity([new Claim("aud", TestAgentClientId)], "TestAuthentication");
+            var conversation = new Conversation(identity, new ConversationReference());
+
+            var restored = Microsoft.Agents.Core.Serialization.ProtocolJsonSerializer.ToObject<Conversation>(conversation.ToJson());
+
+            Assert.True(restored.Identity.IsAuthenticated);
+            Assert.Equal(TestAgentClientId, restored.Identity.FindFirst("aud").Value);
+        }
+
         #region Create Tests
 
         [Fact]
@@ -163,7 +185,7 @@ namespace Microsoft.Agents.Builder.Tests.App
                 new Claim("ver", "1.0"),
                 new Claim("other", "value")
             };
-            var identity = new ClaimsIdentity(claims);
+            var identity = new ClaimsIdentity(claims, "TestAuthentication");
 
             // Act
             var builder = ConversationBuilder.Create(identity, TestChannelId);
@@ -541,7 +563,7 @@ namespace Microsoft.Agents.Builder.Tests.App
                 new Claim("iss", "test-issuer"),
                 new Claim("tid", "test-tenant-id")
             };
-            var identity = new ClaimsIdentity(claims);
+            var identity = new ClaimsIdentity(claims, "TestAuthentication");
 
             // Act
             var conversation = ConversationBuilder.Create(identity, TestChannelId)

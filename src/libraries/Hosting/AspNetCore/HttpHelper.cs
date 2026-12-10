@@ -1,9 +1,7 @@
-﻿// Copyright (c) Microsoft Corporation. All rights reserved.
+// Copyright (c) Microsoft Corporation. All rights reserved.
 // Licensed under the MIT License.
 
 using System;
-using System.IdentityModel.Tokens.Jwt;
-using System.Linq;
 using System.Net;
 using System.Security.Claims;
 using System.Text;
@@ -72,32 +70,13 @@ namespace Microsoft.Agents.Hosting.AspNetCore
         /// <summary>
         /// Get the <see cref="System.Security.Claims.ClaimsIdentity"/> from the <see cref="Microsoft.AspNetCore.Http.HttpRequest"/>.
         /// </summary>
+        /// <remarks>Only the host-established identity is returned. This method does not parse or validate the Authorization header.</remarks>
         /// <param name="request">The HttpRequest.</param>
         /// <returns>The ClaimsIdentity from the request.</returns>
         public static ClaimsIdentity GetClaimsIdentity(HttpRequest request)
         {
-            // If Auth is not configured, we still need the claims from the JWT token.
-            // Currently, the stack does rely on certain Claims. If the Bearer token
-            // was sent, we can get them from there. The JWT token is NOT validated though.
-
-            var claimsIdentity = request.HttpContext.User?.Identity as ClaimsIdentity;
-
-            if (claimsIdentity != null && !claimsIdentity.IsAuthenticated && !claimsIdentity.Claims.Any())
-            {
-                var auth = request.Headers.Authorization;
-                if (auth.Count != 0)
-                {
-                    var authHeaderValue = auth.First();
-                    var authValues = authHeaderValue.Split(' ');
-                    if (authValues.Length == 2 && authValues[0].Equals("bearer", StringComparison.OrdinalIgnoreCase))
-                    {
-                        var jwt = new JwtSecurityToken(authValues[1]);
-                        claimsIdentity = new ClaimsIdentity(jwt.Claims);
-                    }
-                }
-            }
-
-            return claimsIdentity;
+            ArgumentNullException.ThrowIfNull(request);
+            return request.HttpContext.User?.Identity as ClaimsIdentity ?? new ClaimsIdentity();
         }
     }
 }

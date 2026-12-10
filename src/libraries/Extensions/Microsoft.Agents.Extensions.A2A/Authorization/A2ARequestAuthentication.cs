@@ -43,8 +43,6 @@ internal sealed class A2ARequestAuthentication
     {
         ArgumentNullException.ThrowIfNull(request);
 
-        // The identity may come from an unvalidated JWT when no authentication scheme is configured;
-        // that is existing behavior and is only used for turn identity, never as a credential.
         var identity = HttpHelper.GetClaimsIdentity(request) ?? new ClaimsIdentity();
 
         return new A2ARequestAuthentication(identity, GetValidatedAccessToken(request.HttpContext));

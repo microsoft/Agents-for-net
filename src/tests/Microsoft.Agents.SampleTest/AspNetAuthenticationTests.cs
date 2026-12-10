@@ -19,6 +19,7 @@ using Microsoft.IdentityModel.Tokens;
 using System;
 using System.Collections.Generic;
 using System.IdentityModel.Tokens.Jwt;
+using System.IO;
 using System.Linq;
 using System.Security.Claims;
 using System.Threading;
@@ -34,6 +35,26 @@ namespace Microsoft.Agents.SampleTest
         private const string OtherCaller = "22222222-3333-4444-8555-666666666666";
         private const string Audience = "12345678-1234-4234-8234-123456789abc";
         private const string Caller = "87654321-4321-4321-8321-cba987654321";
+
+        [Fact]
+        public async Task MissingCredentialsChallenge_ExplainsAnonymousPlaygroundOptIn()
+        {
+            var options = CreateBearerOptions();
+            var http = new DefaultHttpContext();
+            http.Response.Body = new MemoryStream();
+            var context = new JwtBearerChallengeContext(
+                http,
+                new AuthenticationScheme(JwtBearerDefaults.AuthenticationScheme, null, typeof(JwtBearerHandler)),
+                options,
+                new AuthenticationProperties());
+
+            await options.Events.OnChallenge(context);
+
+            Assert.True(context.Handled);
+            Assert.Equal(StatusCodes.Status401Unauthorized, http.Response.StatusCode);
+            http.Response.Body.Position = 0;
+            Assert.Contains("AGENTSSDK_ALLOW_ANONYMOUS", await new StreamReader(http.Response.Body).ReadToEndAsync());
+        }
 
         [Fact]
         public void StrictModeKeepsStaticIssuerValidation()
