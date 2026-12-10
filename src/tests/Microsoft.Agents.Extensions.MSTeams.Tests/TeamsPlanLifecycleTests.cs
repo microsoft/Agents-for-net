@@ -400,6 +400,35 @@ public partial class TeamsPlanTests
         Assert.DoesNotContain(environment.Requests, IsMessagePost);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AttachedPlan_CancelledEndingSkipsTheAnswerButStillTerminatesThePlan(bool faulted)
+    {
+        using var environment = new PlanEnvironment();
+        using var cancellation = new CancellationTokenSource();
+        var response = environment.Context.StreamingResponse;
+        response.InitialDelay = int.MaxValue;
+        response.EndStreamTimeout = 0;
+        var plan = response.AttachTeamsPlan(environment.Context);
+        await plan.StartAsync([NewStep()]);
+        response.QueueTextChunk("Answer queued before cancellation.");
+        plan.RequestCompletion();
+        if (faulted)
+        {
+            response.SetFailure(new IOException("Work failed."));
+        }
+        cancellation.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => response.EndStreamAsync(cancellation.Token));
+
+        Assert.DoesNotContain(environment.Requests, IsMessagePost);
+        Assert.Equal(new[] { "start", faulted ? "error" : "stop" }, PlanOperations(environment.Requests));
+        Assert.Equal(faulted ? TeamsPlanTerminalReason.Error : TeamsPlanTerminalReason.Stopped, plan.TerminalReason);
+        Assert.False(plan.CompletionAcknowledged);
+        Assert.Equal(StreamingResponseDeliveryStatus.NotSent, plan.AnswerDelivery.Status);
+    }
+
     [Fact]
     public async Task AttachedPlan_CancellationDuringDrainOverridesRequestedCompletion()
     {
@@ -436,6 +465,8 @@ public partial class TeamsPlanTests
 
             Assert.False(plan.CompletionAcknowledged);
             Assert.DoesNotContain("complete", PlanOperations(environment.Requests));
+            Assert.DoesNotContain(environment.Requests, IsMessagePost);
+            Assert.Equal(StreamingResponseDeliveryStatus.NotSent, plan.AnswerDelivery.Status);
             Assert.Equal(TeamsPlanTerminalReason.Stopped, plan.TerminalReason);
         }
         finally

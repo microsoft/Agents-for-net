@@ -283,12 +283,8 @@ internal partial class StreamingResponse : IStreamingResponseLifecycle
         Exception failure = null;
         try
         {
-            // A non-success policy may need to close its feature after request cancellation.
-            // Never drop a live delivery token for an outcome that was still classified as normal.
-            await FinalizeSequenceAsync(sequence, activity, reason,
-                reason is StreamingResponseEndReason.Cancelled or StreamingResponseEndReason.Faulted
-                    ? CancellationToken.None
-                    : cancellationToken).ConfigureAwait(false);
+            // Feature cleanup owns its cancellation policy; answer delivery retains the caller's token.
+            await FinalizeSequenceAsync(sequence, activity, reason, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception exception)
         {

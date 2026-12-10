@@ -65,7 +65,9 @@ public interface IStreamingResponseLifecycle
     /// once, including empty, discarded, faulted, and cancelled sequences. It receives the composed
     /// answer rather than rebuilding one from text alone, and must await its delivery/control work.
     /// Use the context's tracked send operation for answer delivery and the normal turn-context pipeline
-    /// for transport. A second registration must be rejected.
+    /// for transport. The callback receives the caller's cancellation token for answer delivery, even
+    /// when cancelled; required non-success cleanup must use an independent token.
+    /// A second registration must be rejected.
     /// </remarks>
     /// <param name="finalizer">The asynchronous per-sequence policy, which also handles a null final answer.</param>
     /// <exception cref="System.ArgumentNullException">The finalizer is null.</exception>
