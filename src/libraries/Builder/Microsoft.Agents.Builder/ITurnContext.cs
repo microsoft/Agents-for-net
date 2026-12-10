@@ -187,7 +187,9 @@ namespace Microsoft.Agents.Builder
         /// <summary>
         /// Replaces an existing activity.
         /// </summary>
-        /// <param name="activity">New replacement activity.</param>
+        /// <param name="activity">New replacement activity. For a targeted activity, explicitly mark the replacement with
+        /// <see cref="Microsoft.Agents.Core.Models.IActivity.MakeTargetedActivity(Microsoft.Agents.Core.Models.ChannelAccount)"/>.
+        /// Targeted intent is not inferred from the incoming activity or a previously sent ID.</param>
         /// <param name="cancellationToken">A cancellation token that can be used by other objects
         /// or threads to receive notice of cancellation.</param>
         /// <returns>If the activity is successfully sent, the task result contains
@@ -204,7 +206,10 @@ namespace Microsoft.Agents.Builder
         /// <summary>
         /// Deletes an existing activity.
         /// </summary>
-        /// <param name="activityId">The ID of the activity to delete.</param>
+        /// <param name="activityId">The ID of the activity to delete. An ID alone does not identify its treatment.
+        /// For a targeted activity, use
+        /// <see cref="Microsoft.Agents.Builder.ITurnContext.DeleteActivityAsync(Microsoft.Agents.Core.Models.ConversationReference, System.Threading.CancellationToken)"/>
+        /// with explicit operation options.</param>
         /// <param name="cancellationToken">A cancellation token that can be used by other objects
         /// or threads to receive notice of cancellation.</param>
         /// <remarks>Not all channels support this operation. For channels that don\'t, this call may throw an exception.</remarks>
@@ -217,7 +222,10 @@ namespace Microsoft.Agents.Builder
         /// <summary>
         /// Deletes an existing activity.
         /// </summary>
-        /// <param name="conversationReference">The conversation containing the activity to delete.</param>
+        /// <param name="conversationReference">The conversation containing the activity to delete.
+        /// Set <see cref="Microsoft.Agents.Core.Models.ConversationReference.OperationOptions"/> with
+        /// <see cref="Microsoft.Agents.Core.Models.ActivityOperationOptions.IsTargeted"/> to identify a targeted operation.
+        /// This intent is not inferred from the incoming activity or previously sent IDs.</param>
         /// <param name="cancellationToken">A cancellation token that can be used by other objects
         /// or threads to receive notice of cancellation.</param>
         /// <returns>The conversation reference's <see cref="Microsoft.Agents.Core.Models.ConversationReference.ActivityId"/>

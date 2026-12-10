@@ -17,7 +17,7 @@ using System.Web;
 
 namespace Microsoft.Agents.Connector.RestClients
 {
-    internal class ConversationsRestClient(IRestTransport transport) : IConversations
+    internal class ConversationsRestClient(IRestTransport transport) : IConversations, IConversationActivityOperations
     {
         /// <summary>
         /// Gets the maximum allowed length for an APX conversation ID.
@@ -131,8 +131,20 @@ namespace Microsoft.Agents.Connector.RestClients
 
             using var telemetryScope = new ScopeUpdateActivity(conversationId, activityId);
 
+            var isTargeted = body?.ChannelId == Channels.Msteams && body.IsTargetedActivity();
+            if (isTargeted)
+            {
+                // Teams rejects recipient data on targeted updates. Normalize only the transport copy.
+                body = body.Clone();
+                body.Recipient = null;
+            }
+
             var request = RestRequest.Put(string.Format(RestApiPaths.ConversationActivity, HttpUtility.UrlEncode(conversationId), HttpUtility.UrlEncode(activityId)))
                 .WithBody(body);
+            if (isTargeted)
+            {
+                request = request.WithQuery("isTargetedActivity", "true");
+            }
 
             using var httpResponse = await RestPipeline.SendRawAsync(_transport, request, cancellationToken).ConfigureAwait(false);
             switch ((int)httpResponse.StatusCode)
@@ -186,7 +198,18 @@ namespace Microsoft.Agents.Connector.RestClients
         }
 
         /// <inheritdoc/>
-        public async Task DeleteActivityAsync(string conversationId, string activityId, CancellationToken cancellationToken = default)
+        public Task DeleteActivityAsync(string conversationId, string activityId, CancellationToken cancellationToken = default)
+            => DeleteActivityInternalAsync(conversationId, activityId, false, cancellationToken);
+
+        /// <inheritdoc/>
+        public Task DeleteActivityAsync(ConversationReference reference, CancellationToken cancellationToken = default)
+        {
+            AssertionHelpers.ThrowIfNull(reference, nameof(reference));
+            return DeleteActivityInternalAsync(reference.Conversation?.Id, reference.ActivityId,
+                reference.ChannelId == Channels.Msteams && reference.OperationOptions?.IsTargeted == true, cancellationToken);
+        }
+
+        private async Task DeleteActivityInternalAsync(string conversationId, string activityId, bool isTargeted, CancellationToken cancellationToken)
         {
             AssertionHelpers.ThrowIfNullOrEmpty(conversationId, nameof(conversationId));
             AssertionHelpers.ThrowIfNullOrEmpty(activityId, nameof(activityId));
@@ -194,6 +217,10 @@ namespace Microsoft.Agents.Connector.RestClients
             using var telemetryScope = new ScopeDeleteActivity(conversationId, activityId);
 
             var request = RestRequest.Delete(string.Format(RestApiPaths.ConversationActivity, HttpUtility.UrlEncode(conversationId), HttpUtility.UrlEncode(activityId)));
+            if (isTargeted)
+            {
+                request = request.WithQuery("isTargetedActivity", "true");
+            }
 
             using var httpResponse = await RestPipeline.SendRawAsync(_transport, request, cancellationToken).ConfigureAwait(false);
             switch ((int)httpResponse.StatusCode)

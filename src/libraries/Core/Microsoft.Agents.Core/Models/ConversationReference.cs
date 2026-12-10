@@ -128,5 +128,11 @@ namespace Microsoft.Agents.Core.Models
         public string RequestId { get; set; }
 
         public string DeliveryMode { get; set; }
+
+        /// <summary>
+        /// Gets or sets explicit options for an operation on the referenced activity.
+        /// These options describe the referenced activity, not the incoming turn, and may be persisted with this reference.
+        /// </summary>
+        public ActivityOperationOptions OperationOptions { get; set; }
     }
 }
