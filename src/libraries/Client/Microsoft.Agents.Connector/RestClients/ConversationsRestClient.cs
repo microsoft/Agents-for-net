@@ -135,7 +135,7 @@ namespace Microsoft.Agents.Connector.RestClients
             if (isTargeted)
             {
                 // Teams rejects recipient data on targeted updates. Normalize only the transport copy.
-                body = body.Clone();
+                body = body.ClonePreservingBinaryAttachments();
                 body.Recipient = null;
             }
 

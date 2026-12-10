@@ -9,6 +9,7 @@ using Moq;
 using System;
 using System.Net;
 using System.Net.Http;
+using System.IO;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -18,6 +19,85 @@ namespace Microsoft.Agents.Connector.Tests
 {
     public class TargetedActivityOperationTests
     {
+#if NET8_0_OR_GREATER
+        [Theory]
+        [InlineData(Channels.Msteams, true)]
+        [InlineData(Channels.Directline, true)]
+        [InlineData(Channels.Msteams, false)]
+        [InlineData(Channels.Directline, false)]
+        public async Task TargetedUpdate_PreservesBinaryAttachments(string channel, bool throughTurnContext)
+        {
+            var bytes = new byte[] { 5, 6, 7 };
+            using var stream = new MemoryStream(new byte[] { 1, 2, 3, 4 });
+            stream.Position = 1;
+            var activity = new Activity
+            {
+                Type = ActivityTypes.Message,
+                Id = "stored-id",
+                ChannelId = channel,
+                Conversation = new ConversationAccount(id: "conversation-id"),
+                Text = "replacement",
+                Attachments =
+                [
+                    new Attachment { ContentType = "image/png", Content = stream, Name = "stream.png" },
+                    new Attachment { ContentType = "audio/wav", Content = bytes, Name = "bytes.wav" },
+                    new Attachment { ContentType = "application/json", Content = new { text = "inline" } }
+                ]
+            };
+            activity.MakeTargetedActivity(new ChannelAccount("original-recipient"));
+            var attachments = activity.Attachments;
+            var recipient = activity.Recipient;
+            var http = new Mock<HttpClient>();
+            var client = CreateClient(http);
+            http.Setup(x => x.SendAsync(It.IsAny<HttpRequestMessage>(), It.IsAny<CancellationToken>()))
+                .Returns(async (HttpRequestMessage request, CancellationToken token) =>
+                {
+                    Assert.Equal(channel == Channels.Msteams ? "?isTargetedActivity=true" : "", request.RequestUri.Query);
+                    Assert.True(request.Options.TryGetValue(RestRequest.StreamingAttachmentsOption, out var binary));
+                    Assert.Equal(2, binary.Count);
+                    Assert.Equal("image/png", binary[0].ContentType);
+                    Assert.Equal(new byte[] { 2, 3, 4 }, binary[0].Body);
+                    Assert.Equal("audio/wav", binary[1].ContentType);
+                    Assert.Equal(bytes, binary[1].Body);
+                    Assert.NotSame(bytes, binary[1].Body);
+                    using var json = JsonDocument.Parse(await request.Content.ReadAsStringAsync());
+                    var inline = Assert.Single(json.RootElement.GetProperty("attachments").EnumerateArray());
+                    Assert.Equal("inline", inline.GetProperty("content").GetProperty("text").GetString());
+                    Assert.Equal(channel != Channels.Msteams, json.RootElement.TryGetProperty("recipient", out _));
+                    return Response();
+                });
+
+            using var context = CreateContext(client, channel);
+            if (throughTurnContext)
+            {
+                context.OnUpdateActivity(async (ctx, copy, next) =>
+                {
+                    Assert.NotSame(activity, copy);
+                    Assert.NotSame(attachments, copy.Attachments);
+                    Assert.NotSame(attachments[1], copy.Attachments[1]);
+                    var copiedBytes = Assert.IsType<byte[]>(copy.Attachments[1].Content);
+                    Assert.NotSame(bytes, copiedBytes);
+                    return await next();
+                });
+                await context.UpdateActivityAsync(activity);
+            }
+            else
+            {
+                await client.Conversations.UpdateActivityAsync(activity);
+            }
+
+            Assert.Same(attachments, activity.Attachments);
+            Assert.Equal(3, attachments.Count);
+            Assert.Same(stream, attachments[0].Content);
+            Assert.Same(bytes, attachments[1].Content);
+            Assert.Equal(new byte[] { 5, 6, 7 }, bytes);
+            Assert.Equal(1, stream.Position);
+            Assert.True(stream.CanRead);
+            Assert.Same(recipient, activity.Recipient);
+            http.Verify(x => x.SendAsync(It.IsAny<HttpRequestMessage>(), It.IsAny<CancellationToken>()), Times.Once);
+        }
+#endif
+
         [Theory]
         [InlineData(Channels.Msteams, true, true)]
         [InlineData(Channels.Msteams, true, false)]

@@ -276,7 +276,7 @@ namespace Microsoft.Agents.Builder
             var conversationReference = Activity.GetConversationReference();
             // Keep targeted addressing on the caller's activity unchanged when applying routing
             // and running update hooks. Channel-specific normalization belongs in Connector.
-            var a = (activity.IsTargetedActivity() ? activity.Clone() : activity).ApplyConversationReference(conversationReference);
+            var a = (activity.IsTargetedActivity() ? activity.ClonePreservingBinaryAttachments() : activity).ApplyConversationReference(conversationReference);
             return UpdateActivityInternalAsync(a, _onUpdateActivity, () => Adapter.UpdateActivityAsync(this, a, cancellationToken), cancellationToken);
         }
 
