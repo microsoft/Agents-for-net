@@ -131,8 +131,20 @@ namespace Microsoft.Agents.Connector.RestClients
 
             using var telemetryScope = new ScopeUpdateActivity(conversationId, activityId);
 
+            var isTargeted = body?.ChannelId == Channels.Msteams && body.IsTargetedActivity();
+            if (isTargeted)
+            {
+                // Teams rejects recipient data on targeted updates. Normalize only the transport copy.
+                body = body.ClonePreservingBinaryAttachments();
+                body.Recipient = null;
+            }
+
             var request = RestRequest.Put(string.Format(RestApiPaths.ConversationActivity, HttpUtility.UrlEncode(conversationId), HttpUtility.UrlEncode(activityId)))
                 .WithBody(body);
+            if (isTargeted)
+            {
+                request = request.WithQuery("isTargetedActivity", "true");
+            }
 
             using var httpResponse = await RestPipeline.SendRawAsync(_transport, request, cancellationToken).ConfigureAwait(false);
             switch ((int)httpResponse.StatusCode)
@@ -186,7 +198,11 @@ namespace Microsoft.Agents.Connector.RestClients
         }
 
         /// <inheritdoc/>
-        public async Task DeleteActivityAsync(string conversationId, string activityId, CancellationToken cancellationToken = default)
+        public Task DeleteActivityAsync(string conversationId, string activityId, CancellationToken cancellationToken = default)
+            => DeleteActivityAsync(conversationId, activityId, false, cancellationToken);
+
+        /// <inheritdoc/>
+        public async Task DeleteActivityAsync(string conversationId, string activityId, bool isTargetedActivity, CancellationToken cancellationToken = default)
         {
             AssertionHelpers.ThrowIfNullOrEmpty(conversationId, nameof(conversationId));
             AssertionHelpers.ThrowIfNullOrEmpty(activityId, nameof(activityId));
@@ -194,6 +210,10 @@ namespace Microsoft.Agents.Connector.RestClients
             using var telemetryScope = new ScopeDeleteActivity(conversationId, activityId);
 
             var request = RestRequest.Delete(string.Format(RestApiPaths.ConversationActivity, HttpUtility.UrlEncode(conversationId), HttpUtility.UrlEncode(activityId)));
+            if (isTargetedActivity)
+            {
+                request = request.WithQuery("isTargetedActivity", "true");
+            }
 
             using var httpResponse = await RestPipeline.SendRawAsync(_transport, request, cancellationToken).ConfigureAwait(false);
             switch ((int)httpResponse.StatusCode)

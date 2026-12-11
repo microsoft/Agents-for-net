@@ -128,5 +128,11 @@ namespace Microsoft.Agents.Core.Models
         public string RequestId { get; set; }
 
         public string DeliveryMode { get; set; }
+
+        /// <summary>
+        /// Gets or sets whether this operation addresses a targeted activity. This flag is not persisted.
+        /// </summary>
+        [JsonIgnore]
+        public bool IsTargetedActivity { get; set; }
     }
 }
