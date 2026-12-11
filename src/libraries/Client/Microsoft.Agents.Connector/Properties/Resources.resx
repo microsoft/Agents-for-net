@@ -200,7 +200,4 @@
   <data name="TokenServiceExchangeErrorResponse" xml:space="preserve">
     <value>The Token Service was unable to exchange the token.  Check OAuth Connection configuration for '{0}' on the Azure Bot and try again.  The response is '{1}'</value>
   </data>
-  <data name="TargetedActivityDeletionNotSupported" xml:space="preserve">
-    <value>This conversations client does not support targeted activity deletion.</value>
-  </data>
 </root>

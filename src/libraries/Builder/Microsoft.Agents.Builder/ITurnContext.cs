@@ -206,10 +206,9 @@ namespace Microsoft.Agents.Builder
         /// <summary>
         /// Deletes an existing activity.
         /// </summary>
-        /// <param name="activityId">The ID of the activity to delete. An ID alone does not identify its treatment.
-        /// For a targeted activity, use
-        /// <see cref="Microsoft.Agents.Builder.ITurnContext.DeleteActivityAsync(Microsoft.Agents.Core.Models.ConversationReference, System.Threading.CancellationToken)"/>
-        /// with explicit operation options.</param>
+        /// <param name="activityId">The ID of the activity to delete. To delete a targeted Teams activity, use
+        /// <see cref="Microsoft.Agents.Builder.TurnContextExtensions.DeleteActivityAsync(Microsoft.Agents.Builder.ITurnContext, System.String, System.Boolean, System.Threading.CancellationToken)"/>
+        /// with <c>isTargetedActivity: true</c>.</param>
         /// <param name="cancellationToken">A cancellation token that can be used by other objects
         /// or threads to receive notice of cancellation.</param>
         /// <remarks>Not all channels support this operation. For channels that don\'t, this call may throw an exception.</remarks>
@@ -223,8 +222,7 @@ namespace Microsoft.Agents.Builder
         /// Deletes an existing activity.
         /// </summary>
         /// <param name="conversationReference">The conversation containing the activity to delete.
-        /// Set <see cref="Microsoft.Agents.Core.Models.ConversationReference.OperationOptions"/> with
-        /// <see cref="Microsoft.Agents.Core.Models.ActivityOperationOptions.IsTargeted"/> to identify a targeted operation.
+        /// Set <see cref="Microsoft.Agents.Core.Models.ConversationReference.IsTargetedActivity"/> to identify a targeted operation.
         /// This intent is not inferred from the incoming activity or previously sent IDs.</param>
         /// <param name="cancellationToken">A cancellation token that can be used by other objects
         /// or threads to receive notice of cancellation.</param>

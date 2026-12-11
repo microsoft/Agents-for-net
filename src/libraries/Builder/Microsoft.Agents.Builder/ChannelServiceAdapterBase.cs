@@ -250,7 +250,12 @@ namespace Microsoft.Agents.Builder
             using var telemetryScope = new ScopeDeleteActivity(reference.GetContinuationActivity());
 
             var connectorClient = turnContext.Services.Get<IConnectorClient>();
-            return connectorClient.Conversations.DeleteActivityAsync(reference, cancellationToken);
+            if (reference.ChannelId == Channels.Msteams && reference.IsTargetedActivity)
+            {
+                return connectorClient.Conversations.DeleteActivityAsync(reference.Conversation.Id, reference.ActivityId, isTargetedActivity: true, cancellationToken);
+            }
+
+            return connectorClient.Conversations.DeleteActivityAsync(reference.Conversation.Id, reference.ActivityId, cancellationToken);
         }
 
         /// <inheritdoc/>

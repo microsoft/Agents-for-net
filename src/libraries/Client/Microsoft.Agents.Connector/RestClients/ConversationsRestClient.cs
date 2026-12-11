@@ -17,7 +17,7 @@ using System.Web;
 
 namespace Microsoft.Agents.Connector.RestClients
 {
-    internal class ConversationsRestClient(IRestTransport transport) : IConversations, IConversationActivityOperations
+    internal class ConversationsRestClient(IRestTransport transport) : IConversations
     {
         /// <summary>
         /// Gets the maximum allowed length for an APX conversation ID.
@@ -199,17 +199,10 @@ namespace Microsoft.Agents.Connector.RestClients
 
         /// <inheritdoc/>
         public Task DeleteActivityAsync(string conversationId, string activityId, CancellationToken cancellationToken = default)
-            => DeleteActivityInternalAsync(conversationId, activityId, false, cancellationToken);
+            => DeleteActivityAsync(conversationId, activityId, false, cancellationToken);
 
         /// <inheritdoc/>
-        public Task DeleteActivityAsync(ConversationReference reference, CancellationToken cancellationToken = default)
-        {
-            AssertionHelpers.ThrowIfNull(reference, nameof(reference));
-            return DeleteActivityInternalAsync(reference.Conversation?.Id, reference.ActivityId,
-                reference.ChannelId == Channels.Msteams && reference.OperationOptions?.IsTargeted == true, cancellationToken);
-        }
-
-        private async Task DeleteActivityInternalAsync(string conversationId, string activityId, bool isTargeted, CancellationToken cancellationToken)
+        public async Task DeleteActivityAsync(string conversationId, string activityId, bool isTargetedActivity, CancellationToken cancellationToken = default)
         {
             AssertionHelpers.ThrowIfNullOrEmpty(conversationId, nameof(conversationId));
             AssertionHelpers.ThrowIfNullOrEmpty(activityId, nameof(activityId));
@@ -217,7 +210,7 @@ namespace Microsoft.Agents.Connector.RestClients
             using var telemetryScope = new ScopeDeleteActivity(conversationId, activityId);
 
             var request = RestRequest.Delete(string.Format(RestApiPaths.ConversationActivity, HttpUtility.UrlEncode(conversationId), HttpUtility.UrlEncode(activityId)));
-            if (isTargeted)
+            if (isTargetedActivity)
             {
                 request = request.WithQuery("isTargetedActivity", "true");
             }

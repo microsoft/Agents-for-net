@@ -24,15 +24,6 @@ namespace Microsoft.Agents.Connector.Properties {
     [global::System.Runtime.CompilerServices.CompilerGeneratedAttribute()]
     internal class Resources {
 
-        /// <summary>
-        ///   Looks up a localized string similar to This conversations client does not support targeted activity deletion..
-        /// </summary>
-        internal static string TargetedActivityDeletionNotSupported {
-            get {
-                return ResourceManager.GetString("TargetedActivityDeletionNotSupported", resourceCulture);
-            }
-        }
-        
         private static global::System.Resources.ResourceManager resourceMan;
         
         private static global::System.Globalization.CultureInfo resourceCulture;

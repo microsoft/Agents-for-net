@@ -160,26 +160,18 @@ namespace Microsoft.Agents.Connector.Tests
         [InlineData(Channels.Msteams, false)]
         [InlineData(Channels.Directline, true)]
         [InlineData(Channels.Directline, false)]
-        public async Task Delete_RoutesPersistedIntentThroughHooksAndAdapter(string channel, bool targeted)
+        public async Task Delete_RoutesExplicitIntentThroughHooksAndAdapter(string channel, bool targeted)
         {
             var http = new Mock<HttpClient>();
             using var context = CreateContext(CreateClient(http), channel);
             using var cts = new CancellationTokenSource();
-            var reference = new ConversationReference
-            {
-                Conversation = new ConversationAccount(id: "conversation-id"),
-                ActivityId = "stored-id",
-                ChannelId = channel,
-                OperationOptions = new ActivityOperationOptions { IsTargeted = targeted }
-            };
-            // Simulate loading a reference saved in a previous turn/process.
-            reference = ProtocolJsonSerializer.ToObject<ConversationReference>(ProtocolJsonSerializer.ToJson(reference));
-            var before = ProtocolJsonSerializer.ToJson(reference);
             var hookCalled = false;
             context.OnDeleteActivity(async (ctx, value, next) =>
             {
                 hookCalled = true;
-                Assert.Equal(targeted, value.OperationOptions.IsTargeted);
+                Assert.Equal("stored-id", value.ActivityId);
+                Assert.Equal(targeted, value.IsTargetedActivity);
+                value.ActivityId = "hook-id";
                 await next();
             });
             http.Setup(x => x.SendAsync(It.IsAny<HttpRequestMessage>(), cts.Token))
@@ -187,15 +179,14 @@ namespace Microsoft.Agents.Connector.Tests
                 {
                     Assert.True(hookCalled);
                     Assert.Equal(HttpMethod.Delete, request.Method);
-                    Assert.Equal("/v3/conversations/conversation-id/activities/stored-id", request.RequestUri.AbsolutePath);
+                    Assert.Equal("/v3/conversations/conversation-id/activities/hook-id", request.RequestUri.AbsolutePath);
                     Assert.Equal(channel == Channels.Msteams && targeted ? "?isTargetedActivity=true" : "", request.RequestUri.Query);
                     Assert.Null(request.Content);
                     return Task.FromResult(Response());
                 });
 
-            await new WrappedContext(new TypedTurnContext<IActivity>(context)).DeleteActivityAsync(reference, cts.Token);
+            await new WrappedContext(new TypedTurnContext<IActivity>(context)).DeleteActivityAsync("stored-id", targeted, cts.Token);
             Assert.Equal(1, ((TestChannelAdapter)context.Adapter).DeleteCalls);
-            Assert.Equal(before, ProtocolJsonSerializer.ToJson(reference));
             http.Verify(x => x.SendAsync(It.IsAny<HttpRequestMessage>(), cts.Token), Times.Once);
         }
 
@@ -233,28 +224,42 @@ namespace Microsoft.Agents.Connector.Tests
             var update = new Activity { Id = "stored-id" };
             update.MakeTargetedActivity(context.Activity.From);
             Assert.Equal("intercepted", (await context.UpdateActivityAsync(update)).Id);
-            await context.DeleteActivityAsync(new ConversationReference { OperationOptions = new ActivityOperationOptions { IsTargeted = true } });
+            await context.DeleteActivityAsync("stored-id", isTargetedActivity: true);
             http.VerifyNoOtherCalls();
         }
 
         [Fact]
-        public async Task LegacyConnector_PreservesOrdinaryDispatchAndRejectsUnsupportedTargetedDelete()
+        public async Task ActivityDelete_DispatchesToNewConversationsOverload()
         {
             var conversations = new Mock<IConversations>(MockBehavior.Strict);
             using var cts = new CancellationTokenSource();
-            conversations.Setup(x => x.DeleteActivityAsync("conversation-id", "stored-id", cts.Token)).Returns(Task.CompletedTask);
-            var reference = new ConversationReference
-            {
-                Conversation = new ConversationAccount(id: "conversation-id"),
-                ActivityId = "stored-id", ChannelId = Channels.Msteams
-            };
-            await conversations.Object.DeleteActivityAsync(reference, cts.Token);
-            reference.OperationOptions = new ActivityOperationOptions { IsTargeted = true };
-            var exception = await Assert.ThrowsAsync<NotSupportedException>(() => conversations.Object.DeleteActivityAsync(reference, cts.Token));
-            Assert.Equal(-50527, exception.HResult);
-            Assert.Equal("https://aka.ms/M365AgentsErrorCodes/#-50527", exception.HelpLink);
-            Assert.Equal("This conversations client does not support targeted activity deletion.", exception.Message);
-            conversations.Verify(x => x.DeleteActivityAsync("conversation-id", "stored-id", cts.Token), Times.Once);
+            var client = new Mock<IConnectorClient>();
+            client.SetupGet(x => x.Conversations).Returns(conversations.Object);
+            using var context = CreateContext(client.Object, Channels.Msteams);
+            conversations.Setup(x => x.DeleteActivityAsync("conversation-id", "stored-id", true, cts.Token))
+                .Returns(Task.CompletedTask);
+            await context.DeleteActivityAsync("stored-id", isTargetedActivity: true, cts.Token);
+            conversations.Verify(x => x.DeleteActivityAsync("conversation-id", "stored-id", true, cts.Token), Times.Once);
+            conversations.VerifyNoOtherCalls();
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task ConnectorDelete_UsesExplicitTargetingFlag(bool targeted)
+        {
+            var http = new Mock<HttpClient>();
+            var client = CreateClient(http);
+            http.Setup(x => x.SendAsync(It.IsAny<HttpRequestMessage>(), It.IsAny<CancellationToken>()))
+                .Returns((HttpRequestMessage request, CancellationToken token) =>
+                {
+                    Assert.Equal(HttpMethod.Delete, request.Method);
+                    Assert.Equal(targeted ? "?isTargetedActivity=true" : "", request.RequestUri.Query);
+                    Assert.Null(request.Content);
+                    return Task.FromResult(Response());
+                });
+            await client.Conversations.DeleteActivityAsync("conversation-id", "stored-id", targeted);
+            http.Verify(x => x.SendAsync(It.IsAny<HttpRequestMessage>(), It.IsAny<CancellationToken>()), Times.Once);
         }
 
         [Theory]
@@ -276,12 +281,22 @@ namespace Microsoft.Agents.Connector.Tests
             }
             else
             {
-                var reference = context.Activity.GetConversationReference();
-                reference.ActivityId = "stored-id";
-                reference.OperationOptions = new ActivityOperationOptions { IsTargeted = true };
-                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => context.DeleteActivityAsync(reference, cts.Token));
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => context.DeleteActivityAsync("stored-id", isTargetedActivity: true, cts.Token));
             }
             http.Verify(x => x.SendAsync(It.IsAny<HttpRequestMessage>(), cts.Token), Times.Once);
+        }
+
+        [Fact]
+        public async Task ActivityDelete_RejectsInvalidArgumentsBeforeDispatch()
+        {
+            var http = new Mock<HttpClient>(MockBehavior.Strict);
+            var client = CreateClient(http);
+            using var context = CreateContext(client, Channels.Msteams);
+            await Assert.ThrowsAsync<ArgumentNullException>(() => context.DeleteActivityAsync(null, isTargetedActivity: true));
+            await Assert.ThrowsAsync<ArgumentException>(() => context.DeleteActivityAsync(" ", isTargetedActivity: true));
+            await Assert.ThrowsAsync<ArgumentNullException>(() => client.Conversations.DeleteActivityAsync(null, "stored-id", true));
+            await Assert.ThrowsAsync<ArgumentNullException>(() => client.Conversations.DeleteActivityAsync("conversation-id", null, true));
+            http.VerifyNoOtherCalls();
         }
 
         private static HttpResponseMessage Response() => new HttpResponseMessage(HttpStatusCode.OK)
@@ -330,6 +345,7 @@ namespace Microsoft.Agents.Connector.Tests
                 DeleteCalls++;
                 return base.DeleteActivityAsync(context, reference, cancellationToken);
             }
+
         }
 
         private sealed class WrappedContext : TurnContextWrapper
