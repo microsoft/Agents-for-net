@@ -12,6 +12,11 @@ namespace Microsoft.Agents.Extensions.MSTeams;
 /// <summary>
 /// Provides Teams-specific helpers for working with the current <see cref="Microsoft.Agents.Builder.ITurnContext"/>.
 /// </summary>
+/// <remarks>
+/// Attach Plan progress to the inherited response through
+/// <see cref="Microsoft.Agents.Extensions.MSTeams.TeamsPlanExtensions.AttachTeamsPlan(Microsoft.Agents.Builder.IStreamingResponse, Microsoft.Agents.Builder.ITurnContext, Microsoft.Teams.Apps.PlanOptions)"/>.
+/// The response owns the Plan's ending policy; this context does not expose a standalone Plan factory.
+/// </remarks>
 public interface ITeamsTurnContext : ITurnContext
 {
     /// <summary>
