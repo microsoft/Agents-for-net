@@ -84,7 +84,7 @@ namespace Microsoft.Agents.Builder.Tests.App
                 {
                     ContentType = "application/octet-stream",
                     Name = "upload.png",
-                    Content = new { downloadUrl = "https://files.contoso.com/upload.png" }
+                    Content = new { downloadUrl = "https://files.contoso.com/upload.png?tempauth=signed" }
                 },
                 ImageAttachment()
             ]);

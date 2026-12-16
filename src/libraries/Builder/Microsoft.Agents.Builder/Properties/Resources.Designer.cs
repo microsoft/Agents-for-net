@@ -19,7 +19,7 @@ namespace Microsoft.Agents.Builder.Properties {
     // class via a tool like ResGen or Visual Studio.
     // To add or remove a member, edit your .ResX file then rerun ResGen
     // with the /str option, or rebuild your VS project.
-    [global::System.CodeDom.Compiler.GeneratedCodeAttribute("System.Resources.Tools.StronglyTypedResourceBuilder", "18.0.0.0")]
+    [global::System.CodeDom.Compiler.GeneratedCodeAttribute("System.Resources.Tools.StronglyTypedResourceBuilder", "4.0.0.0")]
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
     [global::System.Runtime.CompilerServices.CompilerGeneratedAttribute()]
     internal class Resources {
@@ -78,6 +78,15 @@ namespace Microsoft.Agents.Builder.Properties {
             }
         }
         
+        /// <summary>
+        ///   Looks up a localized string similar to HttpRequestException: {0}.
+        /// </summary>
+        internal static string AttachmentHttpRequestException {
+            get {
+                return ResourceManager.GetString("AttachmentHttpRequestException", resourceCulture);
+            }
+        }
+
         /// <summary>
         ///   Looks up a localized string similar to The method does not match the RouteHandler delegate definition..
         /// </summary>
@@ -142,6 +151,267 @@ namespace Microsoft.Agents.Builder.Properties {
         }
         
         /// <summary>
+        ///   Looks up a localized string similar to FileAccessException: {0}.
+        /// </summary>
+        internal static string FileAccessException {
+            get {
+                return ResourceManager.GetString("FileAccessException", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to the agentic user.
+        /// </summary>
+        internal static string FileActorAgenticUser {
+            get {
+                return ResourceManager.GetString("FileActorAgenticUser", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to the app.
+        /// </summary>
+        internal static string FileActorApp {
+            get {
+                return ResourceManager.GetString("FileActorApp", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to FileCredentialException: cannot fetch file bytes through Graph: {0}.
+        /// </summary>
+        internal static string FileCredentialException {
+            get {
+                return ResourceManager.GetString("FileCredentialException", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to FileDownloadException: cannot download file: {0}.
+        /// </summary>
+        internal static string FileDownloadException {
+            get {
+                return ResourceManager.GetString("FileDownloadException", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to the request failed (status {0})..
+        /// </summary>
+        internal static string FileDownloadFailed {
+            get {
+                return ResourceManager.GetString("FileDownloadFailed", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to the file wasn&apos;t found (status {0}). It may have been deleted or moved..
+        /// </summary>
+        internal static string FileDownloadNotFound {
+            get {
+                return ResourceManager.GetString("FileDownloadNotFound", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to the request was throttled (status {0}). {1}.
+        /// </summary>
+        internal static string FileDownloadThrottled {
+            get {
+                return ResourceManager.GetString("FileDownloadThrottled", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to cannot fetch file bytes through Graph: access was denied for the agentic user. The required scope may not be consented, the file may never have been shared with that identity, or the drive item may not exist.
+        /// </summary>
+        internal static string FileGraphAccessDenied {
+            get {
+                return ResourceManager.GetString("FileGraphAccessDenied", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to failed to download file through Graph as &apos;AgenticUser&apos;: {0}.
+        /// </summary>
+        internal static string FileGraphHttpFailure {
+            get {
+                return ResourceManager.GetString("FileGraphHttpFailure", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to no Graph credential was available.
+        /// </summary>
+        internal static string FileGraphNoCredential {
+            get {
+                return ResourceManager.GetString("FileGraphNoCredential", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to the agentic user has no usable Graph permissions. An agent identity gets Graph scopes from its blueprint&apos;s inheritable permissions or from a direct grant, and an administrator must consent to them. See https://learn.microsoft.com/entra/agent-id/concept-inheritable-permissions.
+        /// </summary>
+        internal static string FileGraphNoPermissions {
+            get {
+                return ResourceManager.GetString("FileGraphNoPermissions", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to cannot fetch file bytes through Graph: the token presented for the agentic user was rejected. It may have expired, or been issued for the wrong audience or tenant.
+        /// </summary>
+        internal static string FileGraphTokenRejected {
+            get {
+                return ResourceManager.GetString("FileGraphTokenRejected", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to unexpected activity: file metadata, sharing URL, Graph endpoint or agentic-user identity is missing or unsupported.
+        /// </summary>
+        internal static string FileGraphUnexpectedActivity {
+            get {
+                return ResourceManager.GetString("FileGraphUnexpectedActivity", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Retry after {0}..
+        /// </summary>
+        internal static string FileRetryAfter {
+            get {
+                return ResourceManager.GetString("FileRetryAfter", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Retry after {0} seconds..
+        /// </summary>
+        internal static string FileRetryAfterSeconds {
+            get {
+                return ResourceManager.GetString("FileRetryAfterSeconds", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Retry later..
+        /// </summary>
+        internal static string FileRetryLater {
+            get {
+                return ResourceManager.GetString("FileRetryLater", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to FileScopeNotSupportedException: downloading files from &apos;{0}&apos; conversations is not supported via SDK at this time.
+        /// </summary>
+        internal static string FileScopeNotSupportedException {
+            get {
+                return ResourceManager.GetString("FileScopeNotSupportedException", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to cannot download file: SharePoint refused the request for the app (status {0}). {1}.
+        /// </summary>
+        internal static string FileSharePointAccessDenied {
+            get {
+                return ResourceManager.GetString("FileSharePointAccessDenied", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to couldn&apos;t get a SharePoint token for the agentic app instance. Check its tenant ID, agentic app ID and the selected agentic token provider; the bot&apos;s token is never substituted..
+        /// </summary>
+        internal static string FileSharePointAgenticCredentialFailed {
+            get {
+                return ResourceManager.GetString("FileSharePointAgenticCredentialFailed", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to no usable agentic app instance credential was available. Check the agentic app ID and the selected agentic token provider; the bot&apos;s token is never substituted..
+        /// </summary>
+        internal static string FileSharePointAgenticNoCredential {
+            get {
+                return ResourceManager.GetString("FileSharePointAgenticNoCredential", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to couldn&apos;t get a SharePoint token. Check the tenant ID and the bot&apos;s certificate, federated identity credential or managed identity; SharePoint doesn&apos;t accept client-secret tokens for downloads..
+        /// </summary>
+        internal static string FileSharePointCredentialFailed {
+            get {
+                return ResourceManager.GetString("FileSharePointCredentialFailed", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to the bot has no usable certificate, federated identity credential or managed identity for downloads. Configure a tenant-aware connection for the authenticated bot&apos;s own identity..
+        /// </summary>
+        internal static string FileSharePointNoCredential {
+            get {
+                return ResourceManager.GetString("FileSharePointNoCredential", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to FileSharePointTokenException: cannot download file: {0}.
+        /// </summary>
+        internal static string FileSharePointTokenException {
+            get {
+                return ResourceManager.GetString("FileSharePointTokenException", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to unexpected activity: the file and activity must provide a valid tenant ID.
+        /// </summary>
+        internal static string FileSharePointUnexpectedActivity {
+            get {
+                return ResourceManager.GetString("FileSharePointUnexpectedActivity", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to unexpected activity: the download URL isn&apos;t on SharePoint or OneDrive.
+        /// </summary>
+        internal static string FileSharePointUnexpectedAudience {
+            get {
+                return ResourceManager.GetString("FileSharePointUnexpectedAudience", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to FileUrlExpiredException: file download URL expired before any bytes were fetched. The URL is short-lived and cannot be renewed, so the file has to be sent again. Download on arrival rather than delaying the download..
+        /// </summary>
+        internal static string FileUrlExpiredException {
+            get {
+                return ResourceManager.GetString("FileUrlExpiredException", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to The download URL&apos;s expiry couldn&apos;t be read, so it isn&apos;t known to have expired. If the file wasn&apos;t sent recently, it may have to be sent again..
+        /// </summary>
+        internal static string FileUrlExpiryUnknown {
+            get {
+                return ResourceManager.GetString("FileUrlExpiryUnknown", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to The download URL hasn&apos;t expired, so sending the file again likely won&apos;t help..
+        /// </summary>
+        internal static string FileUrlFresh {
+            get {
+                return ResourceManager.GetString("FileUrlFresh", resourceCulture);
+            }
+        }
+
+        /// <summary>
         ///   Looks up a localized string similar to An instance of IAccessTokenProvider not found for {0}.
         /// </summary>
         internal static string IAccessTokenProviderNotFound {
@@ -159,6 +429,51 @@ namespace Microsoft.Agents.Builder.Properties {
             }
         }
         
+        /// <summary>
+        ///   Looks up a localized string similar to access was denied for {0} (status 403). The identity is not allowed to read the image.
+        /// </summary>
+        internal static string InlineImageAccessDenied {
+            get {
+                return ResourceManager.GetString("InlineImageAccessDenied", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to InlineImageAccessException: cannot download inline image: {0}.
+        /// </summary>
+        internal static string InlineImageAccessException {
+            get {
+                return ResourceManager.GetString("InlineImageAccessException", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to failed to download inline image for {0}: {1}.
+        /// </summary>
+        internal static string InlineImageHttpFailure {
+            get {
+                return ResourceManager.GetString("InlineImageHttpFailure", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to the Bot API token presented for {0} was rejected (status 401). It may have expired, or been issued for the wrong audience or tenant.
+        /// </summary>
+        internal static string InlineImageTokenRejected {
+            get {
+                return ResourceManager.GetString("InlineImageTokenRejected", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to InlineImageTransformationException: cannot download inline image: the Teams service could not convert it for download (status 415). Some image formats, such as BMP and AVIF, cannot be converted by the Teams service, so Teams shows a placeholder, and they cannot be downloaded. Ask the user to send the image as a file attachment instead.
+        /// </summary>
+        internal static string InlineImageTransformationException {
+            get {
+                return ResourceManager.GetString("InlineImageTransformationException", resourceCulture);
+            }
+        }
+
         /// <summary>
         ///   Looks up a localized string similar to Invalid operation &apos;{0}&apos; on a non-Agentic request..
         /// </summary>

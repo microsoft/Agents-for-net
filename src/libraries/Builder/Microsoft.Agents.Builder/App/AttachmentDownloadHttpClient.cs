@@ -95,7 +95,7 @@ namespace Microsoft.Agents.Builder.App
             }
         }
 
-        private async Task<bool> IsAllowedAsync(Uri uri, CancellationToken cancellationToken)
+        public async Task<bool> IsAllowedAsync(Uri uri, CancellationToken cancellationToken)
         {
             if (uri == null || !uri.IsAbsoluteUri
                 || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps)
