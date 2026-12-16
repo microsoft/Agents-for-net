@@ -58,6 +58,26 @@ flowchart LR
 - Channel replies normally use `Microsoft.Agents.Connector`. Synchronous `Invoke`, `ExpectReplies`, and `DeliveryMode.Stream` responses can instead be returned by the host on the inbound HTTP response.
 - Authentication is split between the abstractions/configuration package (`Microsoft.Agents.Authentication`) and providers such as `Microsoft.Agents.Authentication.Msal`.
 
+### HTTP Authentication Boundary
+
+HTTP authentication is required by default, independently of the hosting environment.
+`AddAgentAuthorization` resolves `AGENTSSDK_ALLOW_ANONYMOUS` (default `false`) and its explicit
+`forceEnable` override into a shared policy. Endpoint mapping and `CloudAdapter` enforce that
+resolved policy, including when a manually mapped route omits authorization metadata. Sample
+launch profiles opt into credential-free local Playground testing; published execution does not
+normally read those profiles.
+
+Incoming identities come only from the application's authentication pipeline. The SDK never
+reconstructs an incoming identity from an unvalidated Authorization header. An unauthenticated
+request carrying such a header is rejected even when anonymous testing is enabled. Anonymous
+connector and user-token clients have no token provider; credentialed and agentic client creation
+requires an authenticated identity.
+
+Trusted outbound identities for proactive and Activity Protocol agent-to-agent operations are
+created explicitly by server-side helpers. They are not token validators. Conversation persistence
+does not retain claims from unauthenticated turn identities, and proactive HTTP handlers authenticate
+the caller before reading stored or body-supplied conversation credentials.
+
 ### Proactive Validation
 
 `AgentApplication.Proactive` delegates conversation and creation validation to the selected adapter
@@ -101,8 +121,8 @@ validation, task state, or push delivery logic lives in Builder or Hosting.
 
 Anonymous Activity Protocol proactive delivery is **opt-in**: set `AllowAnonymousProactive` on the
 `ChannelServiceAdapterBase` instance and supply an enabled `IOutboundHostValidator` through its
-constructor. The validator must permit the destination. Only an empty, unauthenticated identity
-selects anonymous delivery; a non-anonymous identity missing `aud` is rejected, and token failures
+constructor. The validator must permit the destination. An unauthenticated identity selects anonymous
+delivery regardless of claim presence; an authenticated identity missing `aud` is rejected, and token failures
 do not fall back to anonymous. Anonymous creation uses `ConversationParameters.Agent.Id` for
 addressing instead of inventing an audience claim. Direct proactive calls that previously bypassed
 the helper's validation now enforce the adapter's rules too.

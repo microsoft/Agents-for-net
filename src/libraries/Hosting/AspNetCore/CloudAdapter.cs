@@ -1,8 +1,9 @@
-﻿// Copyright (c) Microsoft Corporation. All rights reserved.
+// Copyright (c) Microsoft Corporation. All rights reserved.
 // Licensed under the MIT License.
 
 using Microsoft.Agents.Builder;
 using Microsoft.Agents.Builder.Telemetry.Adapter.Scopes;
+using Microsoft.Agents.Authentication;
 using Microsoft.Agents.Core.Errors;
 using Microsoft.Agents.Core.Models;
 using Microsoft.Agents.Core.Serialization;
@@ -36,6 +37,7 @@ namespace Microsoft.Agents.Hosting.AspNetCore
         private readonly IActivityTaskQueue _activityTaskQueue;
         private readonly AdapterOptions _adapterOptions;
         private readonly ChannelResponseQueue _responseQueue;
+        private readonly bool _requireAuthentication;
 
         /// <summary>
         /// Initializes a new instance of the <see cref="Microsoft.Agents.Hosting.AspNetCore.CloudAdapter"/> class.
@@ -61,6 +63,7 @@ namespace Microsoft.Agents.Hosting.AspNetCore
             _activityTaskQueue = activityTaskQueue ?? throw new ArgumentNullException(nameof(activityTaskQueue));
             _adapterOptions = options ?? config?.GetSection("CloudAdapterOptions")?.Get<AdapterOptions>() ?? new AdapterOptions();
             _responseQueue = new ChannelResponseQueue(Logger);
+            _requireAuthentication = AgentAuthConfigured.IsRequired(null, config);
             if (middlewares != null)
             {
                 foreach (var middleware in middlewares)
@@ -74,6 +77,12 @@ namespace Microsoft.Agents.Hosting.AspNetCore
 
         private async Task HandleTurnErrorAsync(ITurnContext turnContext, Exception exception)
         {
+            if (AgentClaims.AllowAnonymous(turnContext.Identity)
+                && exception is ErrorResponseException { StatusCode: 401 or 403 })
+            {
+                CloudAdapterLog.LogAnonymousChannelRejected(Logger);
+            }
+
             // Log any leaked exception from the application.
             StringBuilder sbError = new StringBuilder(1024);
             int iLevel = 0;
@@ -133,6 +142,21 @@ namespace Microsoft.Agents.Hosting.AspNetCore
             }
             else
             {
+                var claimsIdentity = HttpHelper.GetClaimsIdentity(httpRequest);
+                bool requireAuthentication = httpRequest.HttpContext.RequestServices
+                    ?.GetService(typeof(AgentAuthConfigured)) is AgentAuthConfigured configured
+                    ? configured.Enabled
+                    : _requireAuthentication;
+                if (AgentClaims.AllowAnonymous(claimsIdentity)
+                    && (requireAuthentication || httpRequest.Headers.Authorization.Any(value => !string.IsNullOrWhiteSpace(value))))
+                {
+                    CloudAdapterLog.LogAuthenticationRequired(Logger, AgentAuthConfigured.ConfigurationHelp);
+                    httpResponse.StatusCode = StatusCodes.Status401Unauthorized;
+                    httpResponse.Headers.WWWAuthenticate = "Bearer";
+                    await httpResponse.WriteAsJsonAsync(new { error = "An authenticated identity is required. Unvalidated Authorization headers cannot be used for anonymous requests." }, cancellationToken).ConfigureAwait(false);
+                    return;
+                }
+
                 var activity = await HttpHelper.ReadRequestAsync<IActivity>(httpRequest).ConfigureAwait(false);
                 if (activity == null || !activity.Validate(ValidationContext.Channel | ValidationContext.Receiver))
                 {
@@ -142,8 +166,6 @@ namespace Microsoft.Agents.Hosting.AspNetCore
                 }
                 activity.RequestId ??= httpRequest.HttpContext.TraceIdentifier ?? Guid.NewGuid().ToString();
                 telemetryScope.Share(activity);
-
-                var claimsIdentity = HttpHelper.GetClaimsIdentity(httpRequest);
 
                 using var loggerScope = Logger.BeginScope(new Dictionary<string, object>
                 {

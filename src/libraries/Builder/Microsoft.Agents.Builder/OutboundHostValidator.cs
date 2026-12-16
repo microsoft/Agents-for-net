@@ -102,9 +102,6 @@ namespace Microsoft.Agents.Builder
             "teams.microsoft.com",
             "teams.microsoft.us",
             "graph.microsoft.com",      // Microsoft Graph
-            "sharepoint.com",           // SharePoint / OneDrive hosted attachments
-            "svc.ms",                   // Teams attachment CDN (*.svc.ms)
-            "blob.core.windows.net",    // Azure Blob Storage / Attachment Management Service
         };
 
         private readonly bool _enabled;

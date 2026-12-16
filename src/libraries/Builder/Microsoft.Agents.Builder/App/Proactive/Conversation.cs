@@ -1,4 +1,4 @@
-﻿// Copyright (c) Microsoft Corporation. All rights reserved.
+// Copyright (c) Microsoft Corporation. All rights reserved.
 // Licensed under the MIT License.
 
 using Microsoft.Agents.Core;
@@ -112,10 +112,10 @@ namespace Microsoft.Agents.Builder.App.Proactive
         /// <remarks>Only claims with the types 'aud', 'azp', 'appid', 'idtyp', 'ver', 'iss', and 'tid' are
         /// included in the returned dictionary.</remarks>
         /// <param name="identity">The identity from which to extract claims. Cannot be null.</param>
-        /// <returns>A dictionary containing applicable claims from the ClaimsIdentity.</returns>
+        /// <returns>A dictionary containing applicable claims from an authenticated identity, or an empty dictionary for an unauthenticated identity.</returns>
         public static IDictionary<string, string> ClaimsFromIdentity(ClaimsIdentity identity)
         {
-            if (identity == null)
+            if (identity?.IsAuthenticated != true)
             {
                 return new Dictionary<string, string>();
             }
@@ -133,18 +133,19 @@ namespace Microsoft.Agents.Builder.App.Proactive
         }
 
         /// <summary>
-        /// Creates a new ClaimsIdentity from the specified collection of claim type and value pairs.
+        /// Creates a trusted outbound identity from stored or programmatically supplied conversation claims.
         /// </summary>
+        /// <remarks>This method does not validate inbound credentials. HTTP callers must be authenticated before their conversation claims are used.</remarks>
         /// <param name="claims">A dictionary containing claim types as keys and their corresponding claim values. Cannot be null.</param>
         /// <returns>A ClaimsIdentity containing a claim for each entry in the provided dictionary.</returns>
         public static ClaimsIdentity IdentityFromClaims(IDictionary<string, string> claims)
         {
-            if (claims == null)
+            if (claims == null || claims.Count == 0)
             {
                 return new ClaimsIdentity();
             }
 
-            return new ClaimsIdentity([.. claims.Select(kv => new Claim(kv.Key, kv.Value))]);
+            return new ClaimsIdentity([.. claims.Select(kv => new Claim(kv.Key, kv.Value))], nameof(Conversation));
         }
 
         /// <summary>

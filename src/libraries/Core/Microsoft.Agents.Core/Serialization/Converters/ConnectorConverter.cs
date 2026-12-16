@@ -103,7 +103,7 @@ namespace Microsoft.Agents.Core.Serialization.Converters
 
                         if (property.PropertyType == typeof(object) && propertyValue is string s)
                         {
-                            if (!ProtocolJsonSerializer.UnpackObjectStrings)
+                            if (!ProtocolJsonSerializer.UnpackObjectStrings || !ObjectTypeConverter.IsJsonContainerCandidate(s))
                             {
                                 writer.WriteStringValue(s);
                             }
@@ -217,17 +217,15 @@ namespace Microsoft.Agents.Core.Serialization.Converters
             {
                 if (element.ValueKind == JsonValueKind.String)
                 {
-                    if (!ProtocolJsonSerializer.UnpackObjectStrings)
+                    var json = element.GetString();
+                    if (!ProtocolJsonSerializer.UnpackObjectStrings || !ObjectTypeConverter.IsJsonContainerCandidate(json))
                     {
-                        var json = element.GetString();
                         setter(json);
                     }
                     else
                     {
                         try
                         {
-                            var json = element.GetString();
-
                             // Check if the underlying JSON is a reference type
                             using (var document = JsonDocument.Parse(json))
                             {

@@ -52,5 +52,13 @@ namespace Microsoft.Agents.Hosting.AspNetCore
         [LoggerMessage(EventId = 11, Level = LogLevel.Warning,
             Message = "ServiceUrl host is not in the configured allowed hosts. ServiceUrl='{ServiceUrl}'")]
         internal static partial void LogServiceUrlHostNotAllowed(ILogger logger, string serviceUrl);
+
+        [LoggerMessage(EventId = 12, Level = LogLevel.Warning,
+            Message = "No authenticated request identity was established. Azure Bot Service and other authenticated channels require inbound token validation. {ConfigurationHelp}")]
+        internal static partial void LogAuthenticationRequired(ILogger logger, string configurationHelp);
+
+        [LoggerMessage(EventId = 13, Level = LogLevel.Warning,
+            Message = "The response target rejected an anonymous channel operation. Azure Bot Service requires authenticated delivery: disable AGENTSSDK_ALLOW_ANONYMOUS and configure inbound token validation. Anonymous mode is only for credential-free receivers such as local Agents Playground.")]
+        internal static partial void LogAnonymousChannelRejected(ILogger logger);
     }
 }

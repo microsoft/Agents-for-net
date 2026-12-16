@@ -81,19 +81,17 @@ internal static class A2AAgentStartup
     /// Decides whether ASP.NET Core token validation is registered.
     /// </summary>
     /// <remarks>
-    /// <see cref="AgentHostExtensions.AddAgentAuthorization"/> defaults to disabling authentication in
-    /// the Development environment, and <c>Properties\launchSettings.json</c> pins Development. Without
-    /// this override, <c>dotnet run</c> would register no authentication scheme, no request could carry a
-    /// validated bearer token, and the route-scoped OAuth routes could never succeed locally. Token
-    /// validation is therefore also enabled in Development once real <c>TokenValidation</c> settings are
-    /// present, while the shipped placeholder configuration keeps the anonymous-only run working.
+    /// The launch profiles explicitly opt into anonymous local testing. This sample also registers
+    /// authentication once real <c>TokenValidation</c> settings are present so its route-scoped OAuth
+    /// handlers can receive validated credentials. Without an anonymous opt-in, validation is required
+    /// even when the hosting environment is Development.
     /// </remarks>
     internal static bool ShouldEnableTokenValidation(IConfiguration configuration, IHostEnvironment environment)
     {
         ArgumentNullException.ThrowIfNull(configuration);
         ArgumentNullException.ThrowIfNull(environment);
 
-        return !environment.IsDevelopment() || IsTokenValidationConfigured(configuration);
+        return !configuration.GetValue<bool>("AGENTSSDK_ALLOW_ANONYMOUS") || IsTokenValidationConfigured(configuration);
     }
 
     /// <summary>

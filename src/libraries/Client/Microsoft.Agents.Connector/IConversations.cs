@@ -209,6 +209,14 @@ namespace Microsoft.Agents.Connector
         /// </param>
         Task DeleteActivityAsync(string conversationId, string activityId, CancellationToken cancellationToken = default);
 
+        /// <summary>Deletes an existing activity, optionally addressing a targeted Teams message.</summary>
+        /// <param name="conversationId">The conversation ID.</param>
+        /// <param name="activityId">The activity ID.</param>
+        /// <param name="isTargetedActivity">True to request targeted Teams deletion.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
+        /// <returns>A task representing the delete operation.</returns>
+        Task DeleteActivityAsync(string conversationId, string activityId, bool isTargetedActivity, CancellationToken cancellationToken = default);
+
         /// <summary>
         /// GetConversationMembers.
         /// </summary>

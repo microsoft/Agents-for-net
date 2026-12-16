@@ -50,9 +50,9 @@ In another terminal, start the sample client:
 dotnet run --project src\samples\A2A\A2ACli\A2ACli.csproj -- --agent http://localhost:3978/a2a
 ```
 
-Send ordinary text, `-stream`, or `-multi`. The shipped placeholders leave token
-validation disabled during local development, so the anonymous scenarios work
-without Microsoft Entra configuration.
+Send ordinary text, `-stream`, or `-multi`. The launch profiles explicitly set
+`AGENTSSDK_ALLOW_ANONYMOUS=true`. With the shipped placeholders, the anonymous
+scenarios work without Microsoft Entra configuration.
 
 ## Run with native gRPC
 
@@ -169,12 +169,15 @@ are separate from authentication of incoming agent requests.
 
 ### Trigger an update and view it in A2ACli
 
-In another terminal, use the task ID from the client to trigger an update:
+In another terminal, use the task ID from the client to trigger an update. Configure token
+validation first and replace `<access-token>` with a bearer token accepted by the agent;
+proactive HTTP triggers require authentication even in Development.
 
 ```bash
 taskId='<task ID from the client>'
 curl --fail-with-body --request POST \
   "http://localhost:3978/proactive/sendactivity/$taskId" \
+  --header 'Authorization: Bearer <access-token>' \
   --header 'Content-Type: application/json' \
   --data '{"type":"message","text":"An external update"}'
 ```
@@ -208,6 +211,7 @@ part or entire task. Then:
 ```bash
 curl --fail-with-body --request POST \
   http://localhost:3978/proactive/continue \
+  --header 'Authorization: Bearer <access-token>' \
   --header 'Content-Type: application/json' \
   --data-binary @conversation.json
 ```
@@ -223,8 +227,9 @@ an active push registration. Completed, canceled, or failed tasks cannot be cont
 `CreateConversation`, `UpdateActivity`, and `DeleteActivity` are not supported by A2A.
 Task storage, push registrations, and conversation storage in this sample are in memory and are
 lost on restart. Task continuation coordination is process-local, not a distributed lock.
-The proactive HTTP endpoints require authentication outside Development. Do not expose anonymous
-Development triggers publicly; production hosts must authorize which callers may update each task.
+The proactive HTTP endpoints require authentication in every environment, independently of the
+anonymous Playground setting. Supply a valid bearer token and authorize which callers may update
+each task.
 ## View telemetry
 
 The sample exports Agents SDK and `a2a-dotnet` traces, metrics, and logs over
@@ -345,8 +350,9 @@ A2ACli's client app registration ID or a Microsoft Graph application ID. The
 resulting scope URI is:
 `api://botid-<A2AAgent-client-id>/access_as_user`.
 
-`A2AAgentStartup` enables token validation in Development only after
-`TokenValidation:Audiences` contains real GUIDs.
+With the anonymous launch-profile opt-in, `A2AAgentStartup` also enables token validation once
+`TokenValidation:Audiences` contains real GUIDs, allowing authenticated routes to work locally.
+Without that opt-in, authentication is required even in Development.
 
 Because `RequiredScopes` is omitted, it defaults to every key in
 `OAuthFlows.DeviceCode.Scopes`. `EnforceRequiredScopes` makes

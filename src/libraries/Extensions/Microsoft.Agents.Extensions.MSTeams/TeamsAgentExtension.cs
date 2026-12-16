@@ -37,7 +37,7 @@ public class TeamsAgentExtension : AgentExtension
     /// <remarks>
     /// The preferred way to enable the Teams extension is via the <see cref="Microsoft.Agents.Extensions.MSTeams.TeamsExtensionAttribute"/> on a
     /// <c>partial</c> <see cref="Microsoft.Agents.Builder.App.AgentApplication"/> subclass, which causes a source generator to expose a
-    /// <c>Teams</c> property of this type automatically.
+    /// <c>TeamsExtension</c> property of this type automatically.
     /// Use this constructor directly only when manually registering the extension with
     /// <see cref="Microsoft.Agents.Builder.App.AgentApplication"/>.
     /// </remarks>

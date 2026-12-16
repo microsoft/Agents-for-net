@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFrameworks>net8.0</TargetFrameworks>
+    <AssemblyName>Microsoft.Agents.RunnerFixture.Providers</AssemblyName>
+    <ComponentAreaName>AgentRunnerProviders</ComponentAreaName>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <Import Project="..\..\..\..\Build.Common.core.props" />
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\..\libraries\Builder\Microsoft.Agents.Builder\Microsoft.Agents.Builder.csproj" />
+    <ProjectReference Include="..\PrivateDependency\PrivateDependency.csproj" />
+  </ItemGroup>
+</Project>

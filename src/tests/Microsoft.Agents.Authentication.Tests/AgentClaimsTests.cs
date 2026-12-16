@@ -1,4 +1,4 @@
-﻿// Copyright (c) Microsoft Corporation. All rights reserved.
+// Copyright (c) Microsoft Corporation. All rights reserved.
 // Licensed under the MIT License.
 
 using Microsoft.Agents.Authentication;
@@ -11,6 +11,26 @@ namespace Microsoft.Agents.Auth.Tests
 {
     public class AgentClaimsTests
     {
+        [Fact]
+        public void AllowAnonymous_NullIdentity_IsAnonymous()
+        {
+            Assert.True(AgentClaims.AllowAnonymous(null));
+        }
+
+        [Theory]
+        [InlineData(false, false)]
+        [InlineData(false, true)]
+        [InlineData(true, false)]
+        [InlineData(true, true)]
+        public void AllowAnonymous_UsesAuthenticationRatherThanClaimPresence(bool authenticated, bool includeClaims)
+        {
+            var identity = new ClaimsIdentity(
+                includeClaims ? new[] { new Claim("aud", "app-id") } : [],
+                authenticated ? "TestAuthentication" : null);
+
+            Assert.Equal(!authenticated, AgentClaims.AllowAnonymous(identity));
+        }
+
         [Fact]
         public void GetAppId_ThrowIfNull()
         {
@@ -281,7 +301,7 @@ namespace Microsoft.Agents.Auth.Tests
         {
             var claims = new ClaimsIdentity(
             [
-                new(AuthenticationConstants.VersionClaim, "3.0"),                
+                new(AuthenticationConstants.VersionClaim, "3.0"),
             ]);
 
             Assert.Null(AgentClaims.GetOutgoingAppIdClaim(claims));
@@ -305,12 +325,12 @@ namespace Microsoft.Agents.Auth.Tests
             var claims = new ClaimsIdentity(
             [
                 new(AuthenticationConstants.VersionClaim, string.Empty),
-                new(AuthenticationConstants.AppIdClaim, "appId")                
+                new(AuthenticationConstants.AppIdClaim, "appId")
             ]);
 
             Assert.Equal("appId", AgentClaims.GetOutgoingAppIdClaim(claims));
         }
-        
+
         [Fact]
         public void GetOutgoingAppId_ValidV1VersionAppId()
         {
@@ -334,7 +354,7 @@ namespace Microsoft.Agents.Auth.Tests
                 new(AuthenticationConstants.AppIdClaim, "appId") // not a valid claim on a v2 token
             ]);
 
-            Assert.Null(AgentClaims.GetOutgoingAppIdClaim(claims));            
+            Assert.Null(AgentClaims.GetOutgoingAppIdClaim(claims));
         }
 
 
@@ -395,7 +415,7 @@ namespace Microsoft.Agents.Auth.Tests
                 new(AuthenticationConstants.AuthorizedParty, "party"), 
 
                 // For some reason, this is invalid. Coding it here to make sure behavior doesn't change. 
-                new(AuthenticationConstants.AudienceClaim, AuthenticationConstants.BotFrameworkTokenIssuer) 
+                new(AuthenticationConstants.AudienceClaim, AuthenticationConstants.BotFrameworkTokenIssuer)
             ]);
 
             Assert.False(AgentClaims.IsAgentClaim(claims));

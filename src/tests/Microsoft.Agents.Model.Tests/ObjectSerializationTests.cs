@@ -6,6 +6,7 @@ using Microsoft.Agents.Core.Serialization;
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Runtime.ExceptionServices;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading.Tasks;
@@ -15,13 +16,16 @@ namespace Microsoft.Agents.Model.Tests
 {
     public class ObjectSerializationTests
     {
-        [Fact]
-        public void ActivityValueStringSerialize()
+        [Theory]
+        [InlineData("10")]
+        [InlineData("{not-json")]
+        [InlineData("[not-json")]
+        public void ActivityValueStringSerialize(string value)
         {
             var outActivity = new Activity
             {
                 Type = ActivityTypes.Message,
-                Value = "10"
+                Value = value
             };
 
             var inActivity = RoundTrip(outActivity);
@@ -29,6 +33,70 @@ namespace Microsoft.Agents.Model.Tests
             Assert.NotNull(inActivity);
             Assert.IsType<string>(inActivity.Value);
             Assert.Equal(outActivity.Value, inActivity.Value);
+        }
+
+        [Theory]
+        [InlineData("<p>hi</p>")]
+        [InlineData("aGVsbG8=")]
+        [InlineData("hi")]
+        [InlineData("")]
+        [InlineData(" \t\r\n")]
+        [InlineData(" \t\r\n<p>hi</p>")]
+        public void PlainObjectStringsRoundTripWithoutJsonExceptions(string value)
+        {
+            var outActivity = new Activity
+            {
+                Type = ActivityTypes.Message,
+                Value = value,
+                Attachments = [new Attachment { Content = value }]
+            };
+            _ = ProtocolJsonSerializer.SerializationOptions;
+            var exceptions = new List<JsonException>();
+            var threadId = Environment.CurrentManagedThreadId;
+            EventHandler<FirstChanceExceptionEventArgs> onException = (_, args) =>
+            {
+                if (Environment.CurrentManagedThreadId == threadId && args.Exception is JsonException exception)
+                {
+                    exceptions.Add(exception);
+                }
+            };
+
+            AppDomain.CurrentDomain.FirstChanceException += onException;
+            try
+            {
+                var inActivity = RoundTrip(outActivity);
+
+                Assert.Equal(value, Assert.IsType<string>(inActivity.Value));
+                Assert.Equal(value, Assert.IsType<string>(Assert.Single(inActivity.Attachments).Content));
+            }
+            finally
+            {
+                AppDomain.CurrentDomain.FirstChanceException -= onException;
+            }
+
+            Assert.Empty(exceptions);
+        }
+
+        [Theory]
+        [InlineData(" \t\r\n{\"type\":\"AdaptiveCard\"}", "{\"type\":\"AdaptiveCard\"}", JsonValueKind.Object)]
+        [InlineData(" \t\r\n[1,2]", "[1,2]", JsonValueKind.String)]
+        public void JsonContainerStringsPreserveUnpacking(string value, string expectedJson, JsonValueKind wireKind)
+        {
+            var outActivity = new Activity
+            {
+                Type = ActivityTypes.Message,
+                Value = value,
+                Attachments = [new Attachment { Content = value }]
+            };
+
+            var json = ProtocolJsonSerializer.ToJson(outActivity);
+            using var document = JsonDocument.Parse(json);
+            Assert.Equal(wireKind, document.RootElement.GetProperty("value").ValueKind);
+            Assert.Equal(wireKind, document.RootElement.GetProperty("attachments")[0].GetProperty("content").ValueKind);
+
+            var inActivity = ProtocolJsonSerializer.ToObject<Activity>(json);
+            Assert.Equal(expectedJson, Assert.IsType<JsonElement>(inActivity.Value).GetRawText());
+            Assert.Equal(expectedJson, Assert.IsType<JsonElement>(Assert.Single(inActivity.Attachments).Content).GetRawText());
         }
 
         [Fact]

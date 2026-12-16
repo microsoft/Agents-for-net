@@ -43,6 +43,70 @@ namespace Microsoft.Agents.Hosting.AspNetCore.Tests
     {
         private const string TestServiceUrl = "https://test.serviceurl.com/";
 
+        [Theory]
+        [InlineData(401)]
+        [InlineData(403)]
+        public async Task OnTurnError_ExplainsRejectedAnonymousChannelOperation(int status)
+        {
+            var record = UseRecord(null);
+            record.AdapterLogger.Setup(logger => logger.IsEnabled(LogLevel.Warning)).Returns(true);
+            var context = new Mock<ITurnContext>();
+            context.SetupGet(value => value.Identity).Returns(new ClaimsIdentity());
+            context.Setup(value => value.SendActivityAsync(It.IsAny<IActivity>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new ResourceResponse());
+            context.Setup(value => value.TraceActivityAsync(It.IsAny<string>(), It.IsAny<object>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new ResourceResponse());
+
+            await record.Adapter.OnTurnError(context.Object, new ErrorResponseException("Channel rejected the request.") { StatusCode = status });
+
+            record.AdapterLogger.Verify(logger => logger.Log(
+                LogLevel.Warning,
+                It.IsAny<EventId>(),
+                It.Is<It.IsAnyType>((state, _) => state.ToString().Contains("AGENTSSDK_ALLOW_ANONYMOUS")),
+                It.IsAny<Exception>(),
+                (Func<It.IsAnyType, Exception, string>)It.IsAny<object>()), Times.Once);
+        }
+
+        [Theory]
+        [InlineData(null, false)]
+        [InlineData("false", false)]
+        [InlineData("true", true)]
+        public async Task ProcessAsync_AnonymousRequestsRequireExplicitOptIn(string allowAnonymous, bool accepted)
+        {
+            var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string>
+            {
+                ["AGENTSSDK_ALLOW_ANONYMOUS"] = allowAnonymous
+            }).Build();
+            var record = UseRecord(_ => new ActivityHandler(), config: configuration);
+            var context = CreateHttpContext(CreateMessageActivity());
+            context.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim("aud", "unvalidated-app")]));
+
+            await record.Adapter.ProcessAsync(context.Request, context.Response, record.Agent);
+
+            Assert.Equal(accepted ? StatusCodes.Status202Accepted : StatusCodes.Status401Unauthorized, context.Response.StatusCode);
+            record.Factory.VerifyNoOtherCalls();
+        }
+
+        [Theory]
+        [InlineData("Bearer not-a-token")]
+        [InlineData("Basic unvalidated")]
+        public async Task ProcessAsync_AnonymousOptInDoesNotAcceptUnvalidatedAuthorization(string authorization)
+        {
+            var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string>
+            {
+                ["AGENTSSDK_ALLOW_ANONYMOUS"] = "true"
+            }).Build();
+            var record = UseRecord(_ => new ActivityHandler(), config: configuration);
+            var context = CreateHttpContext(CreateMessageActivity());
+            context.User = new ClaimsPrincipal(new ClaimsIdentity());
+            context.Request.Headers.Authorization = authorization;
+
+            await record.Adapter.ProcessAsync(context.Request, context.Response, record.Agent);
+
+            Assert.Equal(StatusCodes.Status401Unauthorized, context.Response.StatusCode);
+            record.Factory.VerifyNoOtherCalls();
+        }
+
         [Fact]
         public void Constructor_ShouldThrowWithNullActivityTaskQueue()
         {
@@ -1408,14 +1472,11 @@ namespace Microsoft.Agents.Hosting.AspNetCore.Tests
             context.Request.Method = HttpMethods.Post;
             context.Response.StatusCode = 0;
             context.Response.Body = new MemoryStream();
-            if (identity != null)
-            {
-                context.User = new ClaimsPrincipal(identity);
-            }
+            context.User = new ClaimsPrincipal(identity ?? new ClaimsIdentity("TestAuthentication"));
             return context;
         }
 
-        private static Record UseRecord(Func<Record, IAgent> createAgent, Builder.IMiddleware[] middleware = null)
+        private static Record UseRecord(Func<Record, IAgent> createAgent, Builder.IMiddleware[] middleware = null, IConfiguration config = null)
         {
             var factory = new Mock<IChannelServiceClientFactory>();
             var adapterLogger = new Mock<ILogger<CloudAdapter>>();
@@ -1423,7 +1484,7 @@ namespace Microsoft.Agents.Hosting.AspNetCore.Tests
 
             var sp = new Mock<IServiceProvider>();
             var queue = new ActivityTaskQueue();
-            var adapter = new CloudAdapter(factory.Object, queue, adapterLogger.Object, middlewares: middleware);
+            var adapter = new CloudAdapter(factory.Object, queue, adapterLogger.Object, middlewares: middleware, config: config);
             var configuration = new ConfigurationBuilder().Build();
             var hostedOptions = new HostedActivityServiceOptions(configuration)
             {

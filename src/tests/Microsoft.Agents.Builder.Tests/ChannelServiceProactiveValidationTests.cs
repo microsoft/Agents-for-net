@@ -23,7 +23,7 @@ namespace Microsoft.Agents.Builder.Tests
         public async Task DirectContinuation_RejectsMissingAudienceForNonAnonymousIdentity()
         {
             var adapter = new ServiceAdapter(new Mock<IChannelServiceClientFactory>().Object);
-            var identity = new ClaimsIdentity(new[] { new Claim("iss", "issuer") });
+            var identity = new ClaimsIdentity(new[] { new Claim("iss", "issuer") }, "validated");
             bool invoked = false;
 
             await Assert.ThrowsAsync<ArgumentException>(() => adapter.ContinueConversationAsync(identity, CreateReference(), (_, _) =>
@@ -55,18 +55,14 @@ namespace Microsoft.Agents.Builder.Tests
                 new Conversation(new ClaimsIdentity(new[] { new Claim("aud", "agent") }), reference), MessageFactory.Text("notification")));
         }
 
-        [Theory]
-        [InlineData(true)]
-        [InlineData(false)]
-        public async Task DirectContinuation_DoesNotDowngradeNonAnonymousIdentity(bool authenticated)
+        [Fact]
+        public async Task DirectContinuation_DoesNotDowngradeAuthenticatedIdentity()
         {
             var adapter = new ServiceAdapter(new Mock<IChannelServiceClientFactory>().Object, CreateHostValidator())
             {
                 AllowAnonymousProactive = true
             };
-            var identity = authenticated
-                ? new ClaimsIdentity("validated")
-                : new ClaimsIdentity(new[] { new Claim("custom", "value") });
+            var identity = new ClaimsIdentity("validated");
 
             await Assert.ThrowsAsync<ArgumentException>(() => adapter.ContinueConversationAsync(identity,
                 CreateReference(), (_, _) => Task.CompletedTask));
@@ -157,7 +153,7 @@ namespace Microsoft.Agents.Builder.Tests
                     (_, _, _, useAnonymous, _) => anonymous = useAnonymous)
                 .ReturnsAsync(connector.Object);
             var adapter = new ServiceAdapter(factory.Object, CreateHostValidator()) { AllowAnonymousProactive = anonymousDelivery };
-            var identity = anonymousDelivery ? new ClaimsIdentity() : new ClaimsIdentity(new[] { new Claim("aud", "application") });
+            var identity = anonymousDelivery ? new ClaimsIdentity() : new ClaimsIdentity(new[] { new Claim("aud", "application") }, "validated");
 
             var reference = await adapter.CreateConversationAsync(identity, Channels.Test, "http://localhost:3978", null,
                 new ConversationParameters { Agent = new ChannelAccount("agent") }, null);
@@ -183,7 +179,7 @@ namespace Microsoft.Agents.Builder.Tests
             bool invoked = false;
 
             var exception = await Assert.ThrowsAsync<InvalidOperationException>(() => adapter.ContinueConversationAsync(
-                new ClaimsIdentity(new[] { new Claim("aud", "agent") }), CreateReference(), (_, _) =>
+                new ClaimsIdentity(new[] { new Claim("aud", "agent") }, "validated"), CreateReference(), (_, _) =>
                 {
                     invoked = true;
                     return Task.CompletedTask;
