@@ -58,6 +58,11 @@ namespace Microsoft.Agents.Connector
             throw new NotImplementedException();
         }
 
+        public Task DeleteActivityAsync(string conversationId, string activityId, bool isTargetedActivity, CancellationToken cancellationToken = default)
+        {
+            throw new NotImplementedException();
+        }
+
         public Task DeleteConversationMemberAsync(string conversationId, string memberId, CancellationToken cancellationToken = default)
         {
             throw new NotImplementedException();

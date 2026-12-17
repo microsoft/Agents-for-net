@@ -23,6 +23,43 @@ namespace Microsoft.Agents.Hosting.AspNetCore.Tests;
 public class HttpProactiveTests
 {
     [Theory]
+    [InlineData("send")]
+    [InlineData("send-stored")]
+    [InlineData("continue")]
+    [InlineData("continue-stored")]
+    [InlineData("create")]
+    public async Task UnauthenticatedCallerCannotUseStoredOrBodySuppliedCredentials(string operation)
+    {
+        var agent = new TestAgent(new AgentApplicationOptions(new MemoryStorage()));
+        var http = new DefaultHttpContext();
+        http.Response.Body = new MemoryStream();
+        http.Request.Body = new MemoryStream(Encoding.UTF8.GetBytes("{}"));
+        var logger = NullLogger<HttpProactive>.Instance;
+        var route = new ContinueConversationRoute<TestAgent>(nameof(TestAgent.ContinueAsync), tokenHandlers: []);
+
+        switch (operation)
+        {
+            case "send":
+                await HttpProactive.SendActivityWithConversationAsync(http.Request, http.Response, agent, logger, default);
+                break;
+            case "send-stored":
+                await HttpProactive.SendActivityWithConversationIdAsync(http.Request, http.Response, agent, "conversation", logger, default);
+                break;
+            case "continue":
+                await HttpProactive.ContinueConversationWithConversationAsync(route, http.Request, http.Response, agent, logger, default);
+                break;
+            case "continue-stored":
+                await HttpProactive.ContinueConversationWithConversationIdAsync(route, http.Request, http.Response, agent, "conversation", logger, default);
+                break;
+            case "create":
+                await HttpProactive.CreateConversationAsync(route, http.Request, http.Response, agent, logger, default);
+                break;
+        }
+
+        Assert.Equal(StatusCodes.Status401Unauthorized, http.Response.StatusCode);
+    }
+
+    [Theory]
     [InlineData(false, false)]
     [InlineData(false, true)]
     [InlineData(true, false)]
@@ -53,6 +90,7 @@ public class HttpProactiveTests
             await agent.Proactive.StoreConversationAsync(conversation);
         }
         var http = new DefaultHttpContext();
+        http.User = new ClaimsPrincipal(new ClaimsIdentity("TestAuthentication"));
         http.Request.QueryString = new QueryString("?message=continued");
         http.Response.Body = new MemoryStream();
         object body = continueConversation ? conversation

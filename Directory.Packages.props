@@ -14,13 +14,13 @@
     <PublishRepositoryUrl>true</PublishRepositoryUrl>
   </PropertyGroup>
   <PropertyGroup>
-    <Microsoft_Extentions_PkgVer>10.0.13</Microsoft_Extentions_PkgVer>
-    <Microsoft_Bcl_PkgVer>10.0.13</Microsoft_Bcl_PkgVer>
-    <Microsoft_System_PkgVer>10.0.13</Microsoft_System_PkgVer>
-    <Microsoft_Cryptography_PkgVer>10.0.13</Microsoft_Cryptography_PkgVer>
-    <Microsoft_AspNetCore_PkgVer>8.0.29</Microsoft_AspNetCore_PkgVer>
-    <Microsoft_IdentityModel_PkgVer>8.22.0</Microsoft_IdentityModel_PkgVer>
-    <Microsoft_IdentityClient_PkgVer>4.90.0</Microsoft_IdentityClient_PkgVer>
+    <Microsoft_Extentions_PkgVer>10.0.16</Microsoft_Extentions_PkgVer>
+    <Microsoft_Bcl_PkgVer>10.0.16</Microsoft_Bcl_PkgVer>
+    <Microsoft_System_PkgVer>10.0.16</Microsoft_System_PkgVer>
+    <Microsoft_Cryptography_PkgVer>10.0.16</Microsoft_Cryptography_PkgVer>
+    <Microsoft_AspNetCore_PkgVer>8.0.34</Microsoft_AspNetCore_PkgVer>
+    <Microsoft_IdentityModel_PkgVer>8.25.0</Microsoft_IdentityModel_PkgVer>
+    <Microsoft_IdentityClient_PkgVer>4.93.0</Microsoft_IdentityClient_PkgVer>
     <Xunit_PackageVersion>2.9.3</Xunit_PackageVersion>
     <Xunit_v3_PackageVersion>3.0.1</Xunit_v3_PackageVersion>
     <Microsoft_Teams_Apps_PkgVer Condition="'$(Microsoft_Teams_Apps_PkgVer)' == ''">2.2.0</Microsoft_Teams_Apps_PkgVer>
@@ -89,6 +89,7 @@
     <PackageVersion Include="xunit.v3.extensibility.core" Version="$(Xunit_v3_PackageVersion)" />
     <!-- SDK Core -->
     <PackageVersion Include="Microsoft.Bcl.AsyncInterfaces" Version="$(Microsoft_Bcl_PkgVer)" />
+    <PackageVersion Include="Microsoft.Bcl.Cryptography" Version="$(Microsoft_Bcl_PkgVer)" />
     <PackageVersion Include="Microsoft.Bcl.Memory" Version="$(Microsoft_Bcl_PkgVer)" />
     <PackageVersion Include="Microsoft.Bcl.TimeProvider" Version="$(Microsoft_Bcl_PkgVer)" />
     <PackageVersion Include="Azure.Identity" Version="1.21.0" />
