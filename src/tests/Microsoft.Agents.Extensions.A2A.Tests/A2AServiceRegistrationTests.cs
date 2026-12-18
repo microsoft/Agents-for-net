@@ -10,6 +10,7 @@ using Microsoft.Agents.Extensions.A2A.Pipeline;
 using Microsoft.Agents.Hosting.AspNetCore;
 using Microsoft.Agents.Storage;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using System;
@@ -20,6 +21,95 @@ namespace Microsoft.Agents.Extensions.A2A.Tests;
 
 public class A2AServiceRegistrationTests
 {
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task EndpointDefaults_FollowHostAuthorizationPolicy(bool httpJson, bool requireAuth)
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.AddAgentAuthorization(
+            host => host.Services.AddAuthentication(),
+            forceEnable: requireAuth);
+        await using var app = builder.Build();
+
+        if (httpJson)
+        {
+            app.MapA2AHttp();
+        }
+        else
+        {
+            app.MapA2AJsonRpc();
+        }
+
+        var endpoints = ((IEndpointRouteBuilder)app).DataSources
+            .SelectMany(source => source.Endpoints)
+            .OfType<RouteEndpoint>()
+            .ToArray();
+        var operation = Assert.Single(endpoints, endpoint =>
+            endpoint.RoutePattern.RawText == (httpJson ? "/a2a/message:send" : "/a2a"));
+        Assert.Equal(requireAuth, operation.Metadata.GetMetadata<IAuthorizeData>() != null);
+        Assert.Equal(!requireAuth, operation.Metadata.GetMetadata<IAllowAnonymous>() != null);
+        if (httpJson)
+        {
+            var discovery = Assert.Single(endpoints, endpoint =>
+                endpoint.RoutePattern.RawText == "/a2a/card");
+            Assert.NotNull(discovery.Metadata.GetMetadata<IAllowAnonymous>());
+        }
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task EndpointAuthentication_ExplicitOverrideTakesPrecedence(bool httpJson, bool requireAuth)
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.AddAgentAuthorization(
+            host => host.Services.AddAuthentication(),
+            forceEnable: !requireAuth);
+        await using var app = builder.Build();
+
+        if (httpJson)
+        {
+            app.MapA2AHttp(requireAuth);
+        }
+        else
+        {
+            app.MapA2AJsonRpc(requireAuth);
+        }
+
+        var operation = Assert.Single(
+            ((IEndpointRouteBuilder)app).DataSources.SelectMany(source => source.Endpoints).OfType<RouteEndpoint>(),
+            endpoint => endpoint.RoutePattern.RawText == (httpJson ? "/a2a/message:send" : "/a2a"));
+        Assert.Equal(requireAuth, operation.Metadata.GetMetadata<IAuthorizeData>() != null);
+        Assert.Equal(!requireAuth, operation.Metadata.GetMetadata<IAllowAnonymous>() != null);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task EndpointDefaults_WithoutAuthenticationConfiguration_Throw(bool httpJson)
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.Configuration["AGENTSSDK_ALLOW_ANONYMOUS"] = "false";
+        await using var app = builder.Build();
+
+        Assert.Throws<InvalidOperationException>(() =>
+        {
+            if (httpJson)
+            {
+                app.MapA2AHttp();
+            }
+            else
+            {
+                app.MapA2AJsonRpc();
+            }
+        });
+    }
+
     [Fact]
     public async Task AddAgentCore_RegistersA2AAdapterFromExtensionManifest()
     {

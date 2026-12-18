@@ -373,11 +373,24 @@ public partial class A2AGrpcHostingTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task GrpcAuthResponse_UsesSharedRegistryAndResumesTheSameTask(bool streaming)
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task GrpcAuthResponse_UsesSharedRegistryAndResumesTheSameTask(bool streaming, bool trustedValidation)
     {
-        await using var host = new GrpcHost([AllBindings], inTaskAuthorization: true);
+        var validator = new Mock<IA2AInTaskTokenValidator>(MockBehavior.Strict);
+        validator.Setup(value => value.ValidateTokenAsync(
+                It.IsAny<ITurnContext>(), "delegated-token", It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+        await using var host = new GrpcHost([AllBindings], inTaskAuthorization: true,
+            configureServices: (services, _) =>
+            {
+                if (trustedValidation)
+                {
+                    services.AddScoped<IA2AInTaskTokenValidator>(_ => validator.Object);
+                }
+            });
         await host.StartAsync();
         using var client = host.CreateClient(extensions: true);
         using var timeout = new CancellationTokenSource(Timeout);
@@ -417,12 +430,17 @@ public partial class A2AGrpcHostingTests
         var resumed = JsonSerializer.Deserialize<AgentTask>(
             response.Payload.ToStringUtf8(), A2AJsonUtilities.DefaultOptions);
         Assert.Equal(initial.Id, resumed.Id);
-        Assert.Equal(TaskState.Completed, resumed.Status.State);
-        Assert.Equal("protected:delegated-token", resumed.Status.Message.Parts[0].Text);
+        var expectedState = trustedValidation ? TaskState.Completed : TaskState.AuthRequired;
+        Assert.Equal(expectedState, resumed.Status.State);
+        Assert.Equal(trustedValidation, host.Scenario.For("protected").Started.Task.IsCompleted);
+        if (trustedValidation)
+        {
+            Assert.Equal("protected:delegated-token", resumed.Status.Message.Parts[0].Text);
+        }
         Assert.Equal(InTaskAuthorizationExtension.Uri,
             (await call.ResponseHeadersAsync).GetValue("a2a-extensions"));
         Assert.Equal(InTaskAuthorizationExtension.Uri, call.GetTrailers().GetValue("a2a-extensions"));
-        Assert.Equal(TaskState.Completed,
+        Assert.Equal(expectedState,
             (await host.GetHttpTaskAsync(initial.Id)).Status.State);
     }
 

@@ -23,6 +23,7 @@ using Microsoft.Agents.Hosting.AspNetCore;
 using Microsoft.Agents.Storage;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using System;
 using System.Collections.Concurrent;
@@ -641,6 +642,12 @@ internal class A2AAdapter : ChannelAdapter, IAsyncDisposable
         if (inTaskAuthorization != null)
         {
             context.Services.Set(inTaskAuthorization);
+            var validator = agentRequestContext?.HttpRequest.HttpContext.RequestServices
+                ?.GetService<IA2AInTaskTokenValidator>();
+            if (validator != null)
+            {
+                context.Services.Set(validator);
+            }
         }
         context.Services.Set(new A2AClient(context));
 

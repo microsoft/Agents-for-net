@@ -160,7 +160,8 @@ public class A2AUserAuthorization : OBOExchange, IUserAuthorization
             }
         }
 
-        if (_settings.EnforceRequiredScopes)
+        var inTask = _settings.Mode == A2AUserAuthorizationMode.InTask;
+        if (!inTask && _settings.EnforceRequiredScopes)
         {
             A2ARequiredScopesValidator.Validate(
                 Name,
@@ -170,13 +171,30 @@ public class A2AUserAuthorization : OBOExchange, IUserAuthorization
 
         try
         {
-            var canBindUserState = _settings.Mode != A2AUserAuthorizationMode.InTask
-                || (exchangeScopes?.Count ?? _settings.OBOScopes?.Count ?? 0) > 0;
-            var response = await HandleOBO(turnContext, tokenResponse, exchangeConnection, exchangeScopes, cancellationToken).ConfigureAwait(false);
-            if (canBindUserState)
+            var scopes = exchangeScopes ?? _settings.OBOScopes;
+            if (inTask && (scopes == null || scopes.Count == 0))
             {
-                await BindUserStateAsync(turnContext, token, cancellationToken).ConfigureAwait(false);
+                var validator = turnContext.Services.Get<IA2AInTaskTokenValidator>()
+                    ?? throw Core.Errors.ExceptionHelper.GenerateException<InvalidOperationException>(
+                        ErrorHelper.AuthorizationInTaskTokenValidationRequired, null);
+                await validator.ValidateTokenAsync(turnContext, token, cancellationToken).ConfigureAwait(false);
             }
+
+            var response = await HandleOBO(turnContext, tokenResponse, exchangeConnection, exchangeScopes, cancellationToken).ConfigureAwait(false);
+            if (inTask)
+            {
+                if (string.IsNullOrWhiteSpace(response?.Token))
+                {
+                    throw Core.Errors.ExceptionHelper.GenerateException<InvalidOperationException>(
+                        ErrorHelper.AuthorizationInTaskTokenValidationRequired, null);
+                }
+
+                if (_settings.EnforceRequiredScopes)
+                {
+                    A2ARequiredScopesValidator.Validate(Name, token, _settings.RequiredScopes);
+                }
+            }
+            await BindUserStateAsync(turnContext, token, cancellationToken).ConfigureAwait(false);
             return response;
         }
         catch (Exception)

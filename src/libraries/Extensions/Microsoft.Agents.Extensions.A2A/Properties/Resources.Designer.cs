@@ -178,11 +178,11 @@ namespace Microsoft.Agents.Extensions.A2A.Properties {
         }
         
         /// <summary>
-        ///   Looks up a localized string similar to EnforceRequiredScopes in InTask mode requires at least one OBOScopes value so the client-supplied token is validated by a trusted exchange..
+        ///   Looks up a localized string similar to In-task authorization requires a registered IA2AInTaskTokenValidator or a successful OBO exchange to validate the client-supplied token..
         /// </summary>
-        internal static string AuthorizationInTaskScopeEnforcementRequiresOBO {
+        internal static string AuthorizationInTaskTokenValidationRequired {
             get {
-                return ResourceManager.GetString("AuthorizationInTaskScopeEnforcementRequiresOBO", resourceCulture);
+                return ResourceManager.GetString("AuthorizationInTaskTokenValidationRequired", resourceCulture);
             }
         }
         

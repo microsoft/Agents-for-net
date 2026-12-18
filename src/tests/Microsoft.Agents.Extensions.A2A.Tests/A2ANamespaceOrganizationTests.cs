@@ -109,6 +109,7 @@ public class A2ANamespaceOrganizationTests
             "Microsoft.Agents.Extensions.A2A.Authorization.A2AUserAuthorization",
             "Microsoft.Agents.Extensions.A2A.Authorization.A2AUserAuthorizationMode",
             "Microsoft.Agents.Extensions.A2A.Authorization.A2AUserAuthorizationSettings",
+            "Microsoft.Agents.Extensions.A2A.Authorization.IA2AInTaskTokenValidator",
             "Microsoft.Agents.Extensions.A2A.Integration.A2AServiceRegistrar",
             "Microsoft.Agents.Extensions.A2A.ProtocolExtensions.A2AProtocolExtensionBuilder",
             "Microsoft.Agents.Extensions.A2A.ProtocolExtensions.IA2AProtocolExtensionContributor",
