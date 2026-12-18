@@ -166,7 +166,7 @@ internal sealed class AspNetA2AInTaskTokenValidator(
     private static void EnsureValidationEnabled(TokenValidationParameters parameters)
     {
         if (!parameters.ValidateIssuer || !parameters.ValidateAudience || !parameters.ValidateLifetime
-            || !parameters.RequireSignedTokens || !parameters.RequireExpirationTime)
+            || !parameters.RequireAudience || !parameters.RequireSignedTokens || !parameters.RequireExpirationTime)
         {
             throw ValidationUnavailable();
         }

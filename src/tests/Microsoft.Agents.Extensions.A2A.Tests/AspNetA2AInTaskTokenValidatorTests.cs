@@ -197,6 +197,28 @@ public class AspNetA2AInTaskTokenValidatorTests
         A2AErrorMetadataAssertions.AssertErrorMetadata(exception, -100023);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ValidateTokenAsync_RejectsMissingAudienceWhenHostDoesNotRequireIt(bool legacyPipeline)
+    {
+        await using var services = CreateServices(options =>
+        {
+            options.UseSecurityTokenValidators = legacyPipeline;
+            options.TokenValidationParameters.RequireAudience = false;
+        });
+        var context = new DefaultHttpContext { RequestServices = services };
+        var token = CreateToken("delegated", "missing-audience");
+        context.Request.Headers.Authorization = $"Bearer {token}";
+        Assert.True((await context.AuthenticateAsync()).Succeeded);
+
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            new AspNetA2AInTaskTokenValidator(context).ValidateTokenAsync(
+                Mock.Of<ITurnContext>(), token, CancellationToken.None));
+
+        A2AErrorMetadataAssertions.AssertErrorMetadata(exception, -100023);
+    }
+
     [Fact]
     public async Task ValidateTokenAsync_HonorsScopedEventsType()
     {
@@ -345,7 +367,7 @@ public class AspNetA2AInTaskTokenValidatorTests
             : SigningKey;
         return new JwtSecurityTokenHandler().WriteToken(new JwtSecurityToken(
             issuer: tokenKind == "issuer" ? "https://untrusted.example" : "https://issuer.example",
-            audience: tokenKind == "audience" ? "another-api" : "agent-api",
+            audience: tokenKind == "missing-audience" ? null : tokenKind == "audience" ? "another-api" : "agent-api",
             claims: [new Claim("sub", subject), new Claim("scp", "agent.read")],
             expires: tokenKind == "expired" ? DateTime.UtcNow.AddMinutes(-5) : DateTime.UtcNow.AddMinutes(30),
             signingCredentials: tokenKind == "unsigned" ? null : new SigningCredentials(key, SecurityAlgorithms.HmacSha256)));
