@@ -212,10 +212,10 @@ namespace Microsoft.Agents.Hosting.AspNetCore
                             }
                             finally
                             {
-                                // Ensure the handler is always completed so HandleResponsesAsync can finish.
+                                // Cleanup must run even if the request has already been canceled.
                                 _responseQueue.CompleteHandlerForRequest(activity.RequestId);
                             }
-                        }, cancellationToken).ConfigureAwait(false);
+                        }, CancellationToken.None).ConfigureAwait(false);
 
                         // Block until turn is complete. This is triggered by CompleteHandlerForRequest and all responses read.
                         await _responseQueue.HandleResponsesAsync(activity.RequestId, async (response) =>
