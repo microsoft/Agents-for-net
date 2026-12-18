@@ -15,7 +15,7 @@ using Microsoft.Extensions.Hosting;
 var builder = WebApplication.CreateBuilder(args);
 
 builder.AddAgentDefaults()
-    .AddAgentAuthorization(b => b.AddAgentAspNetAuthentication());
+    .AddAgentAuthorization(b => b.AddAgentAspNetAuthentication(), forceEnable: true);
 
 // Add the AgentApplication, which contains the logic for responding to user messages.
 // In this sample, the RootBot is a ActivityHandler based agent.
