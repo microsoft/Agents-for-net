@@ -178,7 +178,7 @@ namespace Microsoft.Agents.Extensions.A2A.Properties {
         }
         
         /// <summary>
-        ///   Looks up a localized string similar to In-task authorization requires a registered IA2AInTaskTokenValidator or a successful OBO exchange to validate the client-supplied token..
+        ///   Looks up a localized string similar to In-task authorization requires ASP.NET Core JWT bearer validation with signature, issuer, audience, and lifetime checks enabled, a registered IA2AInTaskTokenValidator, or a successful OBO exchange. Set A2AAdapterOptions.InTaskAuthenticationScheme to a concrete, non-forwarding bearer scheme when scheme selection is ambiguous or uses forwarding..
         /// </summary>
         internal static string AuthorizationInTaskTokenValidationRequired {
             get {

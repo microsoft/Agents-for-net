@@ -11,8 +11,9 @@ namespace Microsoft.Agents.Extensions.A2A.Authorization;
 /// Validates the delegated token supplied separately from A2A request authentication.
 /// </summary>
 /// <remarks>
-/// Register an implementation with dependency injection to support in-task authorization without
-/// an OBO exchange. The validator is resolved from the current request's services.
+/// The SDK defaults to the host's ASP.NET Core JWT bearer validation when no OBO exchange is requested.
+/// Register an implementation with dependency injection to override that default, for example when
+/// using opaque tokens or different trust requirements. The validator is resolved from the current request's services.
 /// JWT validation must verify the signature, trusted issuer, intended audience, and lifetime.
 /// Opaque tokens require trusted validation, such as authorization-server introspection.
 /// Parsing a token or trusting claims supplied by the caller is not sufficient.

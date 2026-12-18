@@ -19,6 +19,7 @@ using Microsoft.Agents.Extensions.A2A.ProtocolExtensions;
 using Microsoft.Agents.Extensions.A2A.ProtocolExtensions.InTaskAuthorization;
 using Microsoft.Agents.Storage;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
@@ -1453,17 +1454,26 @@ public class A2AAdapterTests
     }
 
     [Theory]
-    [InlineData("valid", true, false)]
-    [InlineData("valid", true, true)]
-    [InlineData("missing-scope", false, true)]
-    [InlineData("signature", false, false)]
-    [InlineData("issuer", false, false)]
-    [InlineData("audience", false, false)]
-    [InlineData("expired", false, false)]
-    [InlineData("unsigned", false, false)]
-    [InlineData("opaque", false, false)]
+    [InlineData("valid", true, false, false)]
+    [InlineData("valid", true, true, false)]
+    [InlineData("missing-scope", false, true, false)]
+    [InlineData("signature", false, false, false)]
+    [InlineData("issuer", false, false, false)]
+    [InlineData("audience", false, false, false)]
+    [InlineData("expired", false, false, false)]
+    [InlineData("unsigned", false, false, false)]
+    [InlineData("opaque", false, false, false)]
+    [InlineData("valid", true, false, true)]
+    [InlineData("valid", true, true, true)]
+    [InlineData("missing-scope", false, true, true)]
+    [InlineData("signature", false, false, true)]
+    [InlineData("issuer", false, false, true)]
+    [InlineData("audience", false, false, true)]
+    [InlineData("expired", false, false, true)]
+    [InlineData("unsigned", false, false, true)]
+    [InlineData("opaque", false, false, true)]
     public async Task ResumeAuthAsync_WithTokenValidator_ValidatesBeforeRunningProtectedRoute(
-        string tokenKind, bool authorized, bool enforceRequiredScopes)
+        string tokenKind, bool authorized, bool enforceRequiredScopes, bool useAspNetDefault)
     {
         var connections = Mock.Of<IConnections>();
         var routeRan = false;
@@ -1501,7 +1511,7 @@ public class A2AAdapterTests
         await ExecuteJsonRpcAsync(record.Adapter, record.Agent, initialContext, CancellationToken.None);
         var resumeContext = CreateResumeAuthContext(ReadTaskResponse(initialContext), token);
         await ExecuteJsonRpcAsync(record.Adapter, record.Agent, resumeContext, CancellationToken.None,
-            services => services.AddSingleton<IA2AInTaskTokenValidator, ValidatingInTaskTokenValidator>());
+            ConfigureAuthentication);
 
         Assert.Equal(authorized, routeRan);
         var task = ReadTaskResponse(resumeContext);
@@ -1514,9 +1524,32 @@ public class A2AAdapterTests
         {
             var retryContext = CreateResumeAuthContext(task, token);
             await ExecuteJsonRpcAsync(record.Adapter, record.Agent, retryContext, CancellationToken.None,
-                services => services.AddSingleton<IA2AInTaskTokenValidator, ValidatingInTaskTokenValidator>());
+                ConfigureAuthentication);
             Assert.False(routeRan);
             Assert.Equal(TaskState.AuthRequired, ReadTaskResponse(retryContext).Status.State);
+        }
+
+        void ConfigureAuthentication(IServiceCollection services)
+        {
+            services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(options =>
+            {
+                options.TokenValidationParameters = ValidatingInTaskTokenValidator.CreateValidationParameters();
+                if (!useAspNetDefault)
+                {
+                    options.Events = new JwtBearerEvents
+                    {
+                        OnTokenValidated = context =>
+                        {
+                            context.Fail("Only the developer-supplied validator should be used.");
+                            return Task.CompletedTask;
+                        },
+                    };
+                }
+            });
+            if (!useAspNetDefault)
+            {
+                services.AddSingleton<IA2AInTaskTokenValidator, ValidatingInTaskTokenValidator>();
+            }
         }
     }
 
@@ -2523,7 +2556,12 @@ public class A2AAdapterTests
         public Task ValidateTokenAsync(ITurnContext turnContext, string token, CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            new JwtSecurityTokenHandler().ValidateToken(token, new TokenValidationParameters
+            new JwtSecurityTokenHandler().ValidateToken(token, CreateValidationParameters(), out _);
+            return Task.CompletedTask;
+        }
+
+        internal static TokenValidationParameters CreateValidationParameters()
+            => new()
             {
                 IssuerSigningKey = SigningKey,
                 ValidateIssuerSigningKey = true,
@@ -2535,9 +2573,7 @@ public class A2AAdapterTests
                 RequireExpirationTime = true,
                 ValidateLifetime = true,
                 ClockSkew = TimeSpan.Zero,
-            }, out _);
-            return Task.CompletedTask;
-        }
+            };
 
         internal static string CreateToken(string tokenKind)
         {

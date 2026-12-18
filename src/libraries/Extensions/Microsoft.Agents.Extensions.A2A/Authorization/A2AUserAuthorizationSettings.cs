@@ -96,8 +96,9 @@ public sealed class A2AUserAuthorizationSettings : OBOSettings
     /// When enabled, the handler requires a delegated JWT with an <c>scp</c> claim containing every
     /// configured required scope. Opaque tokens and application tokens require application-specific
     /// authorization and are not supported by this built-in check. In-task tokens always require
-    /// trusted validation, independently of this setting: either a successful OBO exchange or a
-    /// registered <see cref="Microsoft.Agents.Extensions.A2A.Authorization.IA2AInTaskTokenValidator"/>.
+    /// trusted validation, independently of this setting: a successful OBO exchange, the host's
+    /// ASP.NET Core JWT bearer validation, or a registered
+    /// <see cref="Microsoft.Agents.Extensions.A2A.Authorization.IA2AInTaskTokenValidator"/> override.
     /// The default is <see langword="false"/>.
     /// </remarks>
     public bool EnforceRequiredScopes { get; set; }
