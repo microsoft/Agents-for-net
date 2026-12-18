@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.Agents.Core.Models;
 using Microsoft.Agents.Builder;
 using Microsoft.Agents.Connector.Types;
+using Microsoft.AspNetCore.Authorization;
 
 namespace Microsoft.Agents.Hosting.AspNetCore
 {
@@ -22,7 +23,8 @@ namespace Microsoft.Agents.Hosting.AspNetCore
     /// <param name="handler">A <see cref="Microsoft.Agents.Builder.IChannelApiHandler"/> that will handle the incoming request.</param>
     // Note: this class is marked as abstract to prevent the ASP runtime from registering it as a controller.
     [ChannelServiceExceptionFilterAttribute]
-    public class ChannelApiController(IChannelApiHandler handler) : Controller
+    [Authorize]
+    public abstract class ChannelApiController(IChannelApiHandler handler) : Controller
     {
         private readonly IChannelApiHandler _handler = handler;
 

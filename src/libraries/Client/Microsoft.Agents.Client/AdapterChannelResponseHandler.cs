@@ -57,6 +57,8 @@ namespace Microsoft.Agents.Client
 
         public async Task<ResourceResponse> OnSendToConversationAsync(ClaimsIdentity claimsIdentity, string conversationId, IActivity activity, CancellationToken cancellationToken = default)
         {
+            ChannelCallbackAuthorization.RequireAuthenticated(claimsIdentity);
+
             if (_logger.IsEnabled(LogLevel.Debug))
             {
                 _logger.LogDebug("ChannelApiResponse: ConversationId={ConversationId}, Activity='{Activity}'", activity.Conversation.Id, ProtocolJsonSerializer.ToJson(activity));
@@ -71,6 +73,8 @@ namespace Microsoft.Agents.Client
                 throw new KeyNotFoundException(sanitizedConversationId);
             }
 
+            ChannelCallbackAuthorization.ValidateCaller(_channelHost, claimsIdentity, conversationReference);
+
             // Need to get this over to the calling Agents identity.  We will do it by packaging it in a custom event
             // and the AgentApplication will need to route to a handler.  See AgentResponsesExtension.OnAgentReply.
             var eventActivity = new Activity()
@@ -83,9 +87,7 @@ namespace Microsoft.Agents.Client
 
             // We can't use the incoming ClaimsIdentity to send to the Adapter.
             // Perhaps a better way to do this, but what ChannelServiceAdapterBase does in ContinueConversation.
-            var hostClaimsIdentity = AgentClaims.AllowAnonymous(claimsIdentity)
-                ? new ClaimsIdentity()
-                : new ClaimsIdentity(
+            var hostClaimsIdentity = new ClaimsIdentity(
                 [
                     new(AuthenticationConstants.AudienceClaim, _channelHost.HostClientId),
                     new(AuthenticationConstants.AppIdClaim, _channelHost.HostClientId),
