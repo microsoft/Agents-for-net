@@ -228,18 +228,19 @@ public static partial class A2AServiceExtensions
     /// Maps A2A endpoints for TAgent type.
     /// </summary>
     /// <param name="endpoints">The endpoint route builder to configure.</param>
-    /// <param name="requireAuth">Whether endpoints require authorization. Defaults to <see langword="true"/>.</param>
+    /// <param name="requireAuth">Whether endpoints require authorization. When <see langword="null"/>, uses the configured agent authorization policy.</param>
     /// <param name="path">The route pattern. Defaults to <c>/a2a</c>.</param>
     /// <returns>An endpoint convention builder for further configuration.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="endpoints"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentException"><paramref name="path"/> is empty.</exception>
-    public static IEndpointConventionBuilder MapA2AJsonRpc(this IEndpointRouteBuilder endpoints, bool requireAuth = true, [StringSyntax("Route")] string path = "/a2a")
+    public static IEndpointConventionBuilder MapA2AJsonRpc(this IEndpointRouteBuilder endpoints, bool? requireAuth = null, [StringSyntax("Route")] string path = "/a2a")
     {
         ArgumentNullException.ThrowIfNull(endpoints);
         ArgumentException.ThrowIfNullOrEmpty(path);
 
+        requireAuth ??= endpoints.IsAgentAuthorizationConfigured();
         var a2aGroup = endpoints.MapGroup("");
-        if (requireAuth)
+        if (requireAuth.Value)
         {
             a2aGroup.RequireAuthorization();
         }
@@ -300,18 +301,19 @@ public static partial class A2AServiceExtensions
     /// Enables HTTP A2A endpoints for the specified path.
     /// </summary>
     /// <param name="endpoints">The endpoint route builder to configure.</param>
-    /// <param name="requireAuth">Whether endpoints require authorization. Defaults to <see langword="false"/>.</param>
+    /// <param name="requireAuth">Whether endpoints require authorization. When <see langword="null"/>, uses the configured agent authorization policy.</param>
     /// <param name="path">The base path for the HTTP A2A endpoints.</param>
     /// <returns>An endpoint convention builder for further configuration.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="endpoints"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentException"><paramref name="path"/> is empty.</exception>
-    public static IEndpointConventionBuilder MapA2AHttp(this IEndpointRouteBuilder endpoints, bool requireAuth = false, [StringSyntax("Route")] string path = "/a2a")
+    public static IEndpointConventionBuilder MapA2AHttp(this IEndpointRouteBuilder endpoints, bool? requireAuth = null, [StringSyntax("Route")] string path = "/a2a")
     {
         ArgumentNullException.ThrowIfNull(endpoints);
         ArgumentException.ThrowIfNullOrEmpty(path);
 
+        requireAuth ??= endpoints.IsAgentAuthorizationConfigured();
         var routeGroup = endpoints.MapGroup("");
-        if (requireAuth)
+        if (requireAuth.Value)
         {
             routeGroup.RequireAuthorization();
         }
