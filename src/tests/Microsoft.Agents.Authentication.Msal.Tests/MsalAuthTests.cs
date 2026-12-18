@@ -44,6 +44,180 @@ namespace Microsoft.Agents.Authentication.Msal.Tests
         private readonly List<string>  _scopes = ["scope1"];
 
         [Fact]
+        public async Task TenantAccessToken_SecretRequirementDoesNotChangeChannelAuthentication()
+        {
+            var service = CreateTenantTokenServices(new TestHttpClientFactory());
+            var msal = new MsalAuth(service.Object, _configuration.GetSection(SettingsSection));
+            ITenantAccessTokenProvider provider = msal;
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() => provider.GetAccessTokenAsync(
+                "11111111-1111-1111-1111-111111111111", ResourceUrl, _scopes, requireNonSecretCredential: true));
+
+            Assert.Equal("token", await msal.GetAccessTokenAsync(ResourceUrl, _scopes));
+        }
+
+        [Theory]
+        [InlineData(AuthTypes.UserManagedIdentity, "22222222-2222-2222-2222-222222222222")]
+        [InlineData(AuthTypes.SystemManagedIdentity, "22222222-2222-2222-2222-222222222222")]
+        [InlineData(AuthTypes.UserManagedIdentity, null)]
+        [InlineData(AuthTypes.SystemManagedIdentity, null)]
+        public async Task TenantAccessToken_ManagedIdentityRejectsDifferentOrUnknownTenant(AuthTypes authType, string homeTenant)
+        {
+            var msal = new MsalAuth(_service.Object, new ConnectionSettings
+            {
+                AuthType = authType,
+                ClientId = "test-id",
+                TenantId = homeTenant
+            });
+            ITenantAccessTokenProvider provider = msal;
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() => provider.GetAccessTokenAsync(
+                "11111111-1111-1111-1111-111111111111", ResourceUrl, _scopes, requireNonSecretCredential: true));
+        }
+
+        [Fact]
+        public async Task TenantAccessToken_CancellationPreventsAcquisition()
+        {
+            var msal = new MsalAuth(_service.Object, _configuration.GetSection(SettingsSection));
+            using var cancellation = new CancellationTokenSource();
+            cancellation.Cancel();
+            ITenantAccessTokenProvider provider = msal;
+
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => provider.GetAccessTokenAsync(
+                "11111111-1111-1111-1111-111111111111", ResourceUrl, _scopes, cancellationToken: cancellation.Token));
+        }
+
+        [Theory]
+        [InlineData("https://file-authority.example.com/common")]
+        [InlineData("https://file-authority.example.com/33333333-3333-3333-3333-333333333333")]
+        [InlineData(null)]
+        public async Task TenantAccessToken_CertificateUsesRequestedTenantAndIsolatesTokenCache(string authority)
+        {
+            var requests = new List<(string Url, string ClientId, string Scope)>();
+            var factory = new TestHttpClientFactory(async request =>
+            {
+                var form = await ParseFormBodyAsync(request);
+                requests.Add((request.RequestUri.AbsoluteUri, form["client_id"], form["scope"]));
+                Assert.True(form.ContainsKey("client_assertion"));
+                Assert.False(form.ContainsKey("client_secret"));
+            }, echoRequestedScopes: true);
+            using var certificate = CreateSelfSignedCertificate("tenant-access-token");
+            var services = CreateTenantTokenServices(factory);
+            services.Setup(value => value.GetService(typeof(ICertificateProvider)))
+                .Returns(Mock.Of<ICertificateProvider>(provider => provider.GetCertificate() == certificate));
+            var clientId = Guid.NewGuid().ToString();
+            var msal = new MsalAuth(services.Object, new ConnectionSettings
+            {
+                AuthType = AuthTypes.Certificate,
+                ClientId = clientId,
+                TenantId = "33333333-3333-3333-3333-333333333333",
+                Authority = authority
+            });
+            ITenantAccessTokenProvider provider = msal;
+            const string tenantOne = "11111111-1111-1111-1111-111111111111";
+            const string tenantTwo = "22222222-2222-2222-2222-222222222222";
+            const string resource = "https://files.contoso.com";
+            IList<string> scopes = ["https://files.contoso.com/.default"];
+
+            await provider.GetAccessTokenAsync(tenantOne, resource, scopes, requireNonSecretCredential: true);
+            await provider.GetAccessTokenAsync(tenantOne, resource, scopes, requireNonSecretCredential: true);
+            await provider.GetAccessTokenAsync(tenantTwo, resource, scopes, requireNonSecretCredential: true);
+            await provider.GetAccessTokenAsync(tenantOne, "https://other.contoso.com",
+                ["https://other.contoso.com/.default"], requireNonSecretCredential: true);
+            await provider.GetAccessTokenAsync(tenantOne, resource,
+                ["https://files.contoso.com/other"], requireNonSecretCredential: true);
+
+            Assert.Equal(4, requests.Count);
+            Assert.All(requests, request => Assert.Equal(clientId, request.ClientId));
+            var authorityHost = authority == null ? "login.microsoftonline.com" : "file-authority.example.com";
+            Assert.Equal($"https://{authorityHost}/{tenantOne}/oauth2/v2.0/token", requests[0].Url);
+            Assert.Equal($"https://{authorityHost}/{tenantTwo}/oauth2/v2.0/token", requests[1].Url);
+            Assert.Equal("https://other.contoso.com/.default", requests[2].Scope);
+            Assert.Equal("https://files.contoso.com/other", requests[3].Scope);
+        }
+
+        private static Mock<IServiceProvider> CreateTenantTokenServices(IHttpClientFactory factory)
+        {
+            var services = new Mock<IServiceProvider>();
+            services.Setup(value => value.GetService(typeof(IOptions<MsalAuthConfigurationOptions>)))
+                .Returns(Options.Create(new MsalAuthConfigurationOptions()));
+            services.Setup(value => value.GetService(typeof(ILogger<MsalAuth>)))
+                .Returns(Mock.Of<ILogger<MsalAuth>>());
+            services.Setup(value => value.GetService(typeof(IHttpClientFactory))).Returns(factory);
+            return services;
+        }
+
+        [Theory]
+        [InlineData("appidacr")]
+        [InlineData("azpacr")]
+        public async Task TenantAccessToken_NonSecretRequirementRefreshesCachedSecretToken(string claim)
+        {
+            string secretToken = "e30." + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(
+                $"{{\"{claim}\":\"1\"}}")) + ".signature";
+            string certificateToken = "e30." + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(
+                $"{{\"{claim}\":\"2\"}}")) + ".signature";
+            var requests = new List<string>();
+            var factory = new TestHttpClientFactory(async request =>
+            {
+                var form = await ParseFormBodyAsync(request);
+                requests.Add(form.ContainsKey("client_secret") ? "client_secret" : "client_assertion");
+            }, echoRequestedScopes: true, accessTokenFactory: () => requests.Count == 1 ? secretToken : certificateToken);
+            using var certificate = CreateSelfSignedCertificate("cached-secret-token");
+            var services = CreateTenantTokenServices(factory);
+            services.Setup(value => value.GetService(typeof(ICertificateProvider)))
+                .Returns(Mock.Of<ICertificateProvider>(provider => provider.GetCertificate() == certificate));
+            string clientId = Guid.NewGuid().ToString();
+            const string tenant = "11111111-1111-1111-1111-111111111111";
+            const string resource = "https://contoso.sharepoint.com";
+            IList<string> scopes = ["https://contoso.sharepoint.com/.default"];
+            var secretProvider = new MsalAuth(services.Object, new ConnectionSettings
+            {
+                AuthType = AuthTypes.ClientSecret, ClientId = clientId, TenantId = tenant, ClientSecret = "test-secret"
+            });
+            var certificateProvider = new MsalAuth(services.Object, new ConnectionSettings
+            {
+                AuthType = AuthTypes.Certificate, ClientId = clientId, TenantId = tenant
+            });
+
+            Assert.Equal(secretToken, await secretProvider.GetAccessTokenAsync(resource, scopes));
+            Assert.Equal(certificateToken, await certificateProvider.GetAccessTokenAsync(
+                tenant, resource, scopes, requireNonSecretCredential: true));
+            Assert.Equal(certificateToken, await certificateProvider.GetAccessTokenAsync(
+                tenant, resource, scopes, requireNonSecretCredential: true));
+            Assert.Equal(new[] { "client_secret", "client_assertion" }, requests);
+        }
+
+        [Theory]
+        [InlineData("appidacr")]
+        [InlineData("azpacr")]
+        public async Task TenantAccessToken_NonSecretRequirementRejectsSecretTokenAfterRefresh(string claim)
+        {
+            string token = "e30." + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(
+                $"{{\"{claim}\":\"1\"}}")) + ".signature";
+            int requests = 0;
+            var factory = new TestHttpClientFactory(_ =>
+            {
+                requests++;
+                return Task.CompletedTask;
+            }, echoRequestedScopes: true, accessTokenFactory: () => token);
+            using var certificate = CreateSelfSignedCertificate("refreshed-secret-token");
+            var services = CreateTenantTokenServices(factory);
+            services.Setup(value => value.GetService(typeof(ICertificateProvider)))
+                .Returns(Mock.Of<ICertificateProvider>(provider => provider.GetCertificate() == certificate));
+            var provider = new MsalAuth(services.Object, new ConnectionSettings
+            {
+                AuthType = AuthTypes.Certificate, ClientId = Guid.NewGuid().ToString(),
+                TenantId = "11111111-1111-1111-1111-111111111111"
+            });
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() => provider.GetAccessTokenAsync(
+                "11111111-1111-1111-1111-111111111111", "https://contoso.sharepoint.com",
+                ["https://contoso.sharepoint.com/.default"], requireNonSecretCredential: true));
+
+            Assert.Equal(2, requests);
+        }
+
+        [Fact]
         public void Constructor_ShouldInstantiateCorrectly()
         {
             var msal = new MsalAuth(_service.Object, _configuration.GetSection(SettingsSection));
@@ -757,6 +931,8 @@ namespace Microsoft.Agents.Authentication.Msal.Tests
         private class TestHttpClientFactory : IHttpClientFactory
         {
             private readonly Func<HttpRequestMessage, Task> _assertFunc;
+            private readonly bool _echoRequestedScopes;
+            private readonly Func<string> _accessTokenFactory;
 
             public TestHttpClientFactory(Action<HttpRequestMessage> assertFunc = null)
             {
@@ -769,9 +945,12 @@ namespace Microsoft.Agents.Authentication.Msal.Tests
                     : null;
             }
 
-            public TestHttpClientFactory(Func<HttpRequestMessage, Task> assertFunc)
+            public TestHttpClientFactory(
+                Func<HttpRequestMessage, Task> assertFunc, bool echoRequestedScopes = false, Func<string> accessTokenFactory = null)
             {
                 _assertFunc = assertFunc;
+                _echoRequestedScopes = echoRequestedScopes;
+                _accessTokenFactory = accessTokenFactory;
             }
 
             public HttpClient CreateClient(string name)
@@ -796,6 +975,15 @@ namespace Microsoft.Agents.Authentication.Msal.Tests
                         if (_assertFunc != null)
                         {
                             await _assertFunc(httpRequest);
+                        }
+                        if (_echoRequestedScopes)
+                        {
+                            var form = await ParseFormBodyAsync(httpRequest);
+                            httpResponse.Content = new StringContent(ProtocolJsonSerializer.ToJson(new
+                            {
+                                access_token = _accessTokenFactory?.Invoke() ?? "token",
+                                token_type = "Bearer", expires_in = 3600, scope = form["scope"]
+                            }));
                         }
 
                         return httpResponse;

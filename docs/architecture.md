@@ -58,6 +58,34 @@ flowchart LR
 - Channel replies normally use `Microsoft.Agents.Connector`. Synchronous `Invoke`, `ExpectReplies`, and `DeliveryMode.Stream` responses can instead be returned by the host on the inbound HTTP response.
 - Authentication is split between the abstractions/configuration package (`Microsoft.Agents.Authentication`) and providers such as `Microsoft.Agents.Authentication.Msal`.
 
+### Tenant-aware Outbound App Tokens
+
+`ITenantAccessTokenProvider` is an optional authentication capability layered on the unchanged
+`IAccessTokenProvider` contract. It accepts an explicit tenant, resource, scopes, cancellation,
+and an optional non-secret credential requirement. MSAL uses its identity/tenant/scope-aware
+cache for these requests rather than the legacy resource-only channel-token cache. When a non-secret
+credential is required, MSAL refreshes cached secret-issued tokens and rejects any still issued for a
+secret. Managed identity requests require an explicitly configured matching home tenant and the resource's
+default scope; they cannot switch tenants. Existing providers and ordinary channel requests
+retain their existing contract and behavior.
+
+The shared `M365AttachmentDownloader` owns Teams/M365 attachment downloading independently of
+MSTeams. Agentic-user files use Graph as that user, even when `content.downloadUrl` is present.
+Other download URLs are supported only in personal conversations and are validated as HTTPS before
+resolving credentials. Returned tokens must carry a readable SharePoint audience before they can be
+sent. Traditional bots bind the selected connection to the authenticated inbound audience and use a non-secret app token through
+`ITenantAccessTokenProvider`. Agentic file flows honor the configured alternate blueprint connection;
+its client ID need not match the bot audience. Agentic app instances use their own token through the
+scoped `IAgenticTokenProvider.GetAgenticInstanceTokenAsync` flow, never a substitute bot token. The attachment
+tenant takes precedence over the activity tenant, and the requested scope is the URL host's
+`/.default`. Incomplete agentic identity metadata never downgrades to bot credentials, including
+when the recipient role is missing. Unauthenticated turns never resolve file credentials. Anonymous
+fallback requires token-acquisition failure and a `tempauth` query parameter;
+cancellation and authenticated HTTP errors do not trigger fallback. Redirects are validated and
+cannot carry the token outside the original origin. Inline-image connector authentication remains
+a separate path. Builder depends only on authentication abstractions,
+not MSAL credential types or Teams package DTOs.
+
 ### HTTP Authentication Boundary
 
 HTTP authentication is required by default, independently of the hosting environment.
