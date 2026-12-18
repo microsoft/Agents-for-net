@@ -3,7 +3,7 @@
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <LangVersion>latest</LangVersion>
-    <IncludeAspNetSampleHelpers>false</IncludeAspNetSampleHelpers>
+    <Nullable>annotations</Nullable>
   </PropertyGroup>
 
   <ItemGroup>
