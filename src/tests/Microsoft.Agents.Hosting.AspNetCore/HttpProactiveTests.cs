@@ -122,6 +122,7 @@ public class HttpProactiveTests
         defaultAdapter.VerifyNoOtherCalls();
     }
 
+    [AgentInterface(AgentTransportProtocol.ActivityProtocol, "/proactive-test/messages")]
     public sealed class TestAgent(AgentApplicationOptions options) : AgentApplication(options)
     {
         public Task ContinueAsync(ITurnContext context, ITurnState state, CancellationToken ct)

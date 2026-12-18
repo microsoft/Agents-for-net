@@ -32,12 +32,13 @@ namespace Microsoft.Agents.Hosting.AspNetCore
     /// Invoke and ExpectReplies are always handled synchronously.
     /// </remarks>
     public class CloudAdapter
-        : ChannelServiceAdapterBase, IAgentHttpAdapter
+        : ChannelServiceAdapterBase, IDeferredAgentHttpAdapter
     {
         private readonly IActivityTaskQueue _activityTaskQueue;
         private readonly AdapterOptions _adapterOptions;
         private readonly ChannelResponseQueue _responseQueue;
         private readonly bool _requireAuthentication;
+        private readonly bool _supportsDeferredAgentResolution;
 
         /// <summary>
         /// Initializes a new instance of the <see cref="Microsoft.Agents.Hosting.AspNetCore.CloudAdapter"/> class.
@@ -61,6 +62,10 @@ namespace Microsoft.Agents.Hosting.AspNetCore
             : base(channelServiceClientFactory, logger, hostValidator ?? new OutboundHostValidator(config?.GetSection("OutboundHostValidator")?.Get<OutboundHostValidatorOptions>()))
         {
             _activityTaskQueue = activityTaskQueue ?? throw new ArgumentNullException(nameof(activityTaskQueue));
+            // A derived adapter may reimplement the legacy interface with custom request processing.
+            _supportsDeferredAgentResolution = activityTaskQueue is IDeferredActivityTaskQueue
+                && GetType().GetInterfaceMap(typeof(IAgentHttpAdapter)).TargetMethods
+                    .All(method => method.DeclaringType == typeof(CloudAdapter));
             _adapterOptions = options ?? config?.GetSection("CloudAdapterOptions")?.Get<AdapterOptions>() ?? new AdapterOptions();
             _responseQueue = new ChannelResponseQueue(Logger);
             _requireAuthentication = AgentAuthConfigured.IsRequired(null, config);
@@ -134,6 +139,34 @@ namespace Microsoft.Agents.Hosting.AspNetCore
             ArgumentNullException.ThrowIfNull(httpResponse);
             ArgumentNullException.ThrowIfNull(agent);
 
+            await ProcessRequestAsync(httpRequest, httpResponse, agent, agent.GetType(), null, cancellationToken).ConfigureAwait(false);
+        }
+
+        /// <inheritdoc/>
+        public virtual bool SupportsDeferredAgentResolution => _supportsDeferredAgentResolution;
+
+        /// <inheritdoc/>
+        public virtual async Task ProcessDeferredAsync(HttpRequest httpRequest, HttpResponse httpResponse, Type agentType,
+            Func<IServiceProvider, IAgent> agentResolver, CancellationToken cancellationToken = default)
+        {
+            ArgumentNullException.ThrowIfNull(httpRequest);
+            ArgumentNullException.ThrowIfNull(httpResponse);
+            ArgumentNullException.ThrowIfNull(agentType);
+            ArgumentNullException.ThrowIfNull(agentResolver);
+
+            if (!SupportsDeferredAgentResolution)
+            {
+                await ((IAgentHttpAdapter)this).ProcessAsync(httpRequest, httpResponse,
+                    agentResolver(httpRequest.HttpContext.RequestServices), cancellationToken).ConfigureAwait(false);
+                return;
+            }
+
+            await ProcessRequestAsync(httpRequest, httpResponse, null, agentType, agentResolver, cancellationToken).ConfigureAwait(false);
+        }
+
+        private async Task ProcessRequestAsync(HttpRequest httpRequest, HttpResponse httpResponse, IAgent agent, Type agentType,
+            Func<IServiceProvider, IAgent> agentResolver, CancellationToken cancellationToken)
+        {
             using var telemetryScope = new ScopeProcess();
 
             if (httpRequest.Method != HttpMethods.Post)
@@ -169,7 +202,7 @@ namespace Microsoft.Agents.Hosting.AspNetCore
 
                 using var loggerScope = Logger.BeginScope(new Dictionary<string, object>
                 {
-                    ["AgentType"] = agent.GetType().Name,
+                    ["AgentType"] = agentType.Name,
                     ["RequestId"] = activity.RequestId,
                     ["ConversationId"] = activity.Conversation?.Id
                 });
@@ -184,6 +217,8 @@ namespace Microsoft.Agents.Hosting.AspNetCore
                 {
                     if (activity.IsType(ActivityTypes.Invoke) || activity.DeliveryMode == DeliveryModes.Stream || activity.DeliveryMode == DeliveryModes.ExpectReplies)
                     {
+                        agent ??= agentResolver(httpRequest.HttpContext.RequestServices)
+                            ?? throw new InvalidOperationException($"Unable to resolve an IAgent for type '{agentType.FullName}'.");
                         InvokeResponse invokeResponse = null;
 
                         IChannelResponseHandler writer = activity.DeliveryMode == DeliveryModes.Stream
@@ -245,7 +280,15 @@ namespace Microsoft.Agents.Hosting.AspNetCore
 
                         // Queue the activity to be processed by the ActivityBackgroundService.  There is no response body in
                         // this case and the request is handled in the background.
-                        _activityTaskQueue.QueueBackgroundActivity(claimsIdentity, this, activity, agentType: agent.GetType(), headers: httpRequest.Headers);
+                        if (agentResolver != null)
+                        {
+                            ((IDeferredActivityTaskQueue)_activityTaskQueue).QueueDeferredActivity(
+                                claimsIdentity, this, activity, agentType, agentResolver, httpRequest.Headers);
+                        }
+                        else
+                        {
+                            _activityTaskQueue.QueueBackgroundActivity(claimsIdentity, this, activity, agentType: agent.GetType(), headers: httpRequest.Headers);
+                        }
 
                         // Activity has been queued to process, so return immediately
                         httpResponse.StatusCode = (int)HttpStatusCode.Accepted;

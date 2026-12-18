@@ -195,8 +195,16 @@ namespace Microsoft.Agents.Hosting.AspNetCore.BackgroundQueue
                 // disposed with the turn scope instead of being retained by the root scope until the host shuts down.
                 turnScope = _serviceOptions.UseScopedServices ? _serviceProvider.CreateAsyncScope() : null;
                 var turnServices = turnScope?.ServiceProvider ?? _serviceProvider;
-                var agent = turnServices.GetService(activityWithClaims.AgentType ?? typeof(IAgent));
-                agent ??= turnServices.GetService(typeof(IAgent));
+                object agent;
+                if (activityWithClaims.AgentResolver != null)
+                {
+                    agent = activityWithClaims.AgentResolver(turnServices);
+                }
+                else
+                {
+                    agent = turnServices.GetService(activityWithClaims.AgentType ?? typeof(IAgent));
+                    agent ??= turnServices.GetService(typeof(IAgent));
+                }
                 if (agent is not IAgent)
                 {
                     throw new InvalidOperationException(

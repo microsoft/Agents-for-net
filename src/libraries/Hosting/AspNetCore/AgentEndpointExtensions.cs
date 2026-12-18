@@ -65,6 +65,13 @@ namespace Microsoft.Agents.Hosting.AspNetCore
         /// This adds HTTP endpoints for all AgentApplications defined in the calling assembly using the AgentInterfaceAttribute.  Each AgentApplication must have 
         /// been added using <see cref="Microsoft.Agents.Hosting.AspNetCore.AgentHostExtensions.AddAgent{TAgent}(Microsoft.Extensions.Hosting.IHostApplicationBuilder)"/>.
         /// </summary>
+        /// <remarks>
+        /// Standard processing uses deferred resolution when the selected adapter supports
+        /// <see cref="Microsoft.Agents.Hosting.AspNetCore.IDeferredAgentHttpAdapter"/>. Normal delivery constructs the
+        /// agent in the background worker, so constructor side effects no longer occur in the HTTP request and
+        /// construction failures are logged after acceptance. Synchronous delivery resolves the agent in the request
+        /// scope. Custom processing delegates and unsupported adapters retain instance-based resolution.
+        /// </remarks>
         /// <param name="endpoints"></param>
         /// <param name="requireAuth"></param>
         /// <param name="defaultPath"></param>
@@ -125,6 +132,10 @@ namespace Microsoft.Agents.Hosting.AspNetCore
                         continue;
                     }
 
+                    // Capture registration metadata, never the HTTP request's service provider or agent.
+                    Func<IServiceProvider, IAgent> agentResolver = provider =>
+                        (IAgent)provider.GetService(agent) ?? provider.GetRequiredService<IAgent>();
+
                     agentGroup.MapMethods(agentInterface.Path, ["POST"],
                         async (HttpRequest request, HttpResponse response, IAgentHttpAdapter defaultAdapter, IServiceProvider services, CancellationToken cancellationToken) =>
                         {
@@ -133,9 +144,14 @@ namespace Microsoft.Agents.Hosting.AspNetCore
                             // Otherwise (the common case) use the default AP adapter (CloudAdapter) directly.
                             var adapter = await ResolveAdapterAsync(services, defaultAdapter, request, cancellationToken).ConfigureAwait(false);
 
-                            IAgent agentInstance = (IAgent)services.GetService(agent);
-                            // This is to handle declaring an AgentApplication in an AddTransient lambda.
-                            agentInstance ??= (IAgent)services.GetRequiredService(typeof(IAgent));
+                            if (string.IsNullOrEmpty(agentInterface.ProcessDelegate)
+                                && adapter is IDeferredAgentHttpAdapter { SupportsDeferredAgentResolution: true } deferredAdapter)
+                            {
+                                await deferredAdapter.ProcessDeferredAsync(request, response, agent, agentResolver, cancellationToken).ConfigureAwait(false);
+                                return;
+                            }
+
+                            var agentInstance = agentResolver(services);
 
                             if (!string.IsNullOrEmpty(agentInterface.ProcessDelegate))
                             {
