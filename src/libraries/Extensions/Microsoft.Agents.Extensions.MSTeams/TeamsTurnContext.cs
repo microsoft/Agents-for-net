@@ -9,6 +9,8 @@ using Microsoft.Agents.Core.Models;
 using Microsoft.Agents.Core.Serialization;
 using Microsoft.Graph;
 using System;
+using System.Diagnostics.CodeAnalysis;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -16,6 +18,11 @@ namespace Microsoft.Agents.Extensions.MSTeams;
 
 public class TeamsTurnContext : TurnContextWrapper, ITeamsTurnContext
 {
+    // Keep saved PUT binding local to its async flow; POSTs use the scoped terminal send handler.
+    private static readonly AsyncLocal<PlanSendScope?> ActivePlanSend = new();
+    private readonly object _planHookLock = new();
+    private bool _planBindingHookRegistered;
+
     public TeamsTurnContext(ITurnContext turnContext) : base(turnContext)
     {
     }
@@ -26,6 +33,137 @@ public class TeamsTurnContext : TurnContextWrapper, ITeamsTurnContext
 
     /// <inheritdoc/>
     public Microsoft.Teams.Apps.Clients.ApiClient Client => _turnContext.Services.Get<Microsoft.Teams.Apps.Clients.ApiClient>();
+
+    /// <summary>
+    /// Runs Plan output through context hooks while restoring its saved prompt binding.
+    /// A fresh, non-hosted chat completion can supply the one transport operation missing from the connector API.
+    /// </summary>
+    [Experimental("ExperimentalTeamsPlan")]
+    internal async Task<(ResourceResponse Response, string Operation)> SendPlanActivityAsync(
+        IActivity activity,
+        ConversationReference reference,
+        Func<IActivity, CancellationToken, Task<ResourceResponse>>? sendReplyChain,
+        CancellationToken cancellationToken)
+    {
+        ResourceResponse acknowledged = null;
+        string acknowledgedOperation = null;
+        await TurnContext.SendActivitiesWithHandlerAsync(
+            this, [activity], async (context, activities, next) =>
+            {
+                var index = activities.IndexOf(activity);
+                if (index < 0 && activities.Count > 0)
+                {
+                    // This is a one-activity source batch. A hook replacement occupies its slot;
+                    // appended activities and nested sends are not part of the Plan binding.
+                    index = 0;
+                }
+                var outgoing = index >= 0 ? activities[index] : null;
+                outgoing?.ApplyConversationReference(reference);
+                var entity = outgoing?.Entities?.FirstOrDefault(entity => entity.Type == Models.PlanInfoEntity.EntityName);
+                var operation = entity == null ? null : ProtocolJsonSerializer.ToObject<Models.PlanInfoEntity>(entity).PlanType.Value;
+                if (operation == "complete" && outgoing.Type != ActivityTypes.Message)
+                {
+                    operation = null;
+                }
+                var stream = outgoing?.GetStreamingEntity();
+                ResourceResponse[] responses;
+                if (sendReplyChain != null && outgoing?.Type == ActivityTypes.Message && operation == "complete"
+                    && !(stream?.StreamType == StreamTypes.Final && !string.IsNullOrEmpty(stream.StreamId))
+                    && context.Activity.DeliveryMode is not (DeliveryModes.Stream or DeliveryModes.ExpectReplies))
+                {
+                    // This is the terminal transport seam; all outgoing hooks have already run.
+                    responses = new ResourceResponse[activities.Count];
+                    for (var current = 0; current < activities.Count; current++)
+                    {
+                        var item = activities[current];
+                        if (current == index)
+                        {
+                            item.Id = null;
+                            responses[current] = await sendReplyChain(item, cancellationToken).ConfigureAwait(false);
+                        }
+                        else
+                        {
+                            var ordinary = await context.Adapter.SendActivitiesAsync(
+                                context, [item], cancellationToken).ConfigureAwait(false);
+                            responses[current] = ordinary?.FirstOrDefault() ?? new ResourceResponse();
+                        }
+                        item.Id = responses[current]?.Id;
+                    }
+                }
+                else
+                {
+                    responses = await next().ConfigureAwait(false);
+                }
+                if (index >= 0 && index < responses?.Length)
+                {
+                    acknowledged = responses[index];
+                    acknowledgedOperation = operation;
+                }
+                return responses;
+            }, cancellationToken).ConfigureAwait(false);
+        return (acknowledged, acknowledgedOperation);
+    }
+
+    /// <summary>
+    /// Applies Plan-owned binding and PUT sanitization without bypassing the normal update hooks/adapter.
+    /// </summary>
+    [Experimental("ExperimentalTeamsPlan")]
+    internal async Task<ResourceResponse> UpdatePlanActivityAsync(
+        IActivity activity, ConversationReference reference, CancellationToken cancellationToken)
+    {
+        EnsurePlanHooks();
+        var previous = ActivePlanSend.Value;
+        ActivePlanSend.Value = new PlanSendScope(this, reference);
+        try
+        {
+            return await UpdateActivityAsync(activity, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            ActivePlanSend.Value = previous;
+        }
+    }
+
+    /// <summary>
+    /// Installs per-wrapper hooks once; async-flow scope decides which individual operations they may affect.
+    /// </summary>
+    [Experimental("ExperimentalTeamsPlan")]
+    private void EnsurePlanHooks()
+    {
+        lock (_planHookLock)
+        {
+            if (_planBindingHookRegistered)
+            {
+                return;
+            }
+            OnUpdateActivity((context, activity, next) =>
+            {
+                if (ActivePlanSend.Value is { } scope && ReferenceEquals(scope.Context, this))
+                {
+                    activity.ApplyConversationReference(scope.Reference);
+                    if (activity.Entities != null)
+                    {
+                        foreach (var entity in activity.Entities.Where(entity =>
+                            string.Equals(entity.Type, Models.PlanInfoEntity.EntityName, StringComparison.OrdinalIgnoreCase)).ToArray())
+                        {
+                            // Teams rejects planInfo on PUT. Mutate the supplied object: TurnContext's
+                            // terminal adapter delegate has already captured this same activity instance.
+                            activity.Entities.Remove(entity);
+                        }
+                    }
+                }
+                return next();
+            });
+            _planBindingHookRegistered = true;
+        }
+    }
+
+    // Restoring the previous scope in finally also supports nested sends without leaking a binding.
+    private sealed class PlanSendScope(TeamsTurnContext context, ConversationReference reference)
+    {
+        internal TeamsTurnContext Context { get; } = context;
+        internal ConversationReference Reference { get; } = reference;
+    }
 
     /// <inheritdoc/>
     public override Task<ResourceResponse> SendActivityAsync(
