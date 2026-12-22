@@ -149,6 +149,11 @@ In the Stream and ExpectReplies paths, `ChannelResponseQueue` bridges agent proc
 
 ## Scope and Invariants
 
+- Standard processing through `MapAgentApplicationEndpoints` (including `MapDefaultAgentEndpoints`) uses `IDeferredAgentHttpAdapter` when the selected adapter and queue support it. The endpoint carries a registration resolver, not an agent instance or the request service provider.
+- For Normal delivery, `ActivityWithClaims.AgentResolver` is invoked by `HostedActivityService` using its execution service provider. The endpoint does not construct an unused agent. `HostedActivityServiceOptions.UseScopedServices` still controls whether execution uses a per-turn scope or the root provider.
+- For Invoke, Stream, and ExpectReplies, the deferred adapter resolves the agent in the HTTP request scope after request validation and before response processing begins.
+- In the deferred Normal path, constructor side effects and DI/route-registration failures first occur in the worker after HTTP acceptance. Mapping may still resolve an agent at startup to discover its type when no agent types are found in the calling assembly.
+- Custom `ProcessDelegate` handlers, unsupported adapters/queues, and explicit mappings that pass an `IAgent` retain the instance-based path. A derived `CloudAdapter` that reimplements `IAgentHttpAdapter.ProcessAsync` retains that custom processing unless it explicitly supports deferred dispatch.
 - Normal requests are processed later by `HostedActivityService`; synchronous requests call `ProcessActivityAsync` directly.
 - `ChannelAdapter.RunPipelineAsync` calls `MiddlewareSet.ReceiveActivityWithStatusAsync`; middleware recursively calls `next()`, ending at `IAgent.OnTurnAsync`.
 - `ChannelServiceAdapterBase.SendActivitiesAsync` handles `InvokeResponse` and trace activities before consulting `HostResponseAsync`.
