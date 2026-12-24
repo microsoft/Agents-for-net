@@ -724,6 +724,104 @@ namespace Microsoft.Agents.Authentication.Msal.Tests
             Assert.Equal(defaultScope, instanceTokenRequestScope);
         }
 
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task GetAgenticUserTokenAsync_ShouldIsolateUsers(bool useFreshProvider)
+        {
+            var instanceId = Guid.NewGuid().ToString();
+            var configuration = CreateAgenticCacheTestConfiguration();
+            var service = CreateAgenticCacheTestService();
+            var provider = new MsalAuth(service, configuration.GetSection(SettingsSection));
+            IList<string> scopes = ["api://private-profile/.default"];
+
+            Assert.Equal("alice-token", await provider.GetAgenticUserTokenAsync("test-tenant", instanceId, "alice", scopes));
+            if (useFreshProvider)
+            {
+                provider = new MsalAuth(service, configuration.GetSection(SettingsSection));
+            }
+
+            Assert.Equal("bob-token", await provider.GetAgenticUserTokenAsync("test-tenant", instanceId, "bob", scopes));
+            Assert.Equal("alice-token", await provider.GetAgenticUserTokenAsync("test-tenant", instanceId, "alice", scopes));
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task GetAgenticUserTokenAsync_ShouldIsolateInstanceTokens(bool acquireInstanceTokenFirst)
+        {
+            var instanceId = Guid.NewGuid().ToString();
+            var configuration = CreateAgenticCacheTestConfiguration();
+            var provider = new MsalAuth(CreateAgenticCacheTestService(), configuration.GetSection(SettingsSection));
+            IList<string> scopes = ["api://private-profile/.default"];
+
+            if (acquireInstanceTokenFirst)
+            {
+                Assert.Equal("application-token", await provider.GetAgenticInstanceTokenAsync("test-tenant", instanceId, scopes));
+            }
+
+            Assert.Equal("alice-token", await provider.GetAgenticUserTokenAsync("test-tenant", instanceId, "alice", scopes));
+            Assert.Equal("application-token", await provider.GetAgenticInstanceTokenAsync("test-tenant", instanceId, scopes));
+        }
+
+        private static IConfiguration CreateAgenticCacheTestConfiguration()
+        {
+            return new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string>
+            {
+                { $"{SettingsSection}:AuthType", "ClientSecret" },
+                { $"{SettingsSection}:ClientId", Guid.NewGuid().ToString() },
+                { $"{SettingsSection}:ClientSecret", "test-secret" },
+                { $"{SettingsSection}:AuthorityEndpoint", "https://agentic-cache.example.com/common" },
+            }).Build();
+        }
+
+        private static IServiceProvider CreateAgenticCacheTestService()
+        {
+            var options = new Mock<IOptions<MsalAuthConfigurationOptions>>();
+            options.Setup(x => x.Value).Returns(new MsalAuthConfigurationOptions());
+            var service = new Mock<IServiceProvider>();
+            service.Setup(x => x.GetService(typeof(IOptions<MsalAuthConfigurationOptions>))).Returns(options.Object);
+            service.Setup(x => x.GetService(typeof(ILogger<MsalAuth>))).Returns(Mock.Of<ILogger<MsalAuth>>());
+            service.Setup(x => x.GetService(typeof(IHttpClientFactory))).Returns(new AgenticTokenHttpClientFactory());
+            return service.Object;
+        }
+
+        private class AgenticTokenHttpClientFactory : IHttpClientFactory
+        {
+            public HttpClient CreateClient(string name)
+            {
+                var client = new Mock<HttpClient>();
+                client.Setup(x => x.SendAsync(It.IsAny<HttpRequestMessage>(), It.IsAny<CancellationToken>()))
+                    .Returns<HttpRequestMessage, CancellationToken>(async (request, cancellationToken) =>
+                    {
+                        var token = "application-token";
+                        var scope = "create";
+                        if (request.Method == HttpMethod.Post)
+                        {
+                            var form = await ParseFormBodyAsync(request);
+                            scope = form["scope"];
+                            if (form.TryGetValue("grant_type", out var grantType) && grantType == "user_fic")
+                            {
+                                Assert.Equal("application-token", form["user_federated_identity_credential"]);
+                                token = form["user_id"] + "-token";
+                            }
+                        }
+
+                        return new HttpResponseMessage(HttpStatusCode.OK)
+                        {
+                            Content = new StringContent(ProtocolJsonSerializer.ToJson(new
+                            {
+                                access_token = token,
+                                token_type = "Bearer",
+                                expires_in = 3600,
+                                scope
+                            }))
+                        };
+                    });
+                return client.Object;
+            }
+        }
+
         private static X509Certificate2 CreateSelfSignedCertificate(string subjectName)
         {
             using var rsa = RSA.Create(2048);
