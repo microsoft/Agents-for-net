@@ -245,7 +245,8 @@ namespace Microsoft.Agents.Authentication.Msal
                 .WithAuthority(ResolveAuthority(_connectionSettings, tenantId))
                 .WithLogging(new IdentityLoggerAdapter(_logger), _systemServiceProvider.GetService<IOptions<MsalAuthConfigurationOptions>>().Value.MSALEnabledLogPII)
                 .WithLegacyCacheCompatibility(false)
-                .WithCacheOptions(new CacheOptions(true))
+                // User FIC parameters are applied after MSAL's cache lookup; keep this per-call cache private.
+                .WithCacheOptions(new CacheOptions(false))
                 .WithHttpClientFactory(_msalHttpClient)
                 .Build();
 
