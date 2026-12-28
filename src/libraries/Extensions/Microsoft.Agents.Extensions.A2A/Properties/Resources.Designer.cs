@@ -178,11 +178,11 @@ namespace Microsoft.Agents.Extensions.A2A.Properties {
         }
         
         /// <summary>
-        ///   Looks up a localized string similar to EnforceRequiredScopes in InTask mode requires at least one OBOScopes value so the client-supplied token is validated by a trusted exchange..
+        ///   Looks up a localized string similar to In-task authorization requires ASP.NET Core JWT bearer validation with signature, issuer, audience, and lifetime checks enabled, a registered IA2AInTaskTokenValidator, or a successful OBO exchange. Set A2AAdapterOptions.InTaskAuthenticationScheme to a concrete, non-forwarding bearer scheme when scheme selection is ambiguous or uses forwarding..
         /// </summary>
-        internal static string AuthorizationInTaskScopeEnforcementRequiresOBO {
+        internal static string AuthorizationInTaskTokenValidationRequired {
             get {
-                return ResourceManager.GetString("AuthorizationInTaskScopeEnforcementRequiresOBO", resourceCulture);
+                return ResourceManager.GetString("AuthorizationInTaskTokenValidationRequired", resourceCulture);
             }
         }
         

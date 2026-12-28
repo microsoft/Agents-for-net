@@ -23,6 +23,7 @@ using Microsoft.Agents.Hosting.AspNetCore;
 using Microsoft.Agents.Storage;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using System;
 using System.Collections.Concurrent;
@@ -66,6 +67,7 @@ internal class A2AAdapter : ChannelAdapter, IAsyncDisposable
     private readonly string _agentCardCacheControl;
     private readonly IConfiguration _configuration;
     private readonly Uri _grpcUrl;
+    private readonly string _inTaskAuthenticationScheme;
     private readonly A2AProtocolExtensionRegistry _protocolExtensions;
 
     /// <summary>
@@ -140,6 +142,7 @@ internal class A2AAdapter : ChannelAdapter, IAsyncDisposable
         _agentCardCacheControl = $"public, max-age={(long)Math.Ceiling(adapterOptions.AgentCardCacheMaxAge.TotalSeconds)}";
         _configuration = configuration;
         _grpcUrl = adapterOptions.GrpcUrl;
+        _inTaskAuthenticationScheme = adapterOptions.InTaskAuthenticationScheme;
         _protocolExtensions = protocolExtensions ?? new A2AProtocolExtensionRegistry(null, []);
         _supportsPushNotifications = server != null;
         _server = server ?? new A2AServerWithoutExtendedAgentCard(
@@ -641,6 +644,12 @@ internal class A2AAdapter : ChannelAdapter, IAsyncDisposable
         if (inTaskAuthorization != null)
         {
             context.Services.Set(inTaskAuthorization);
+            if (agentRequestContext?.HttpRequest.HttpContext is { } httpContext)
+            {
+                var validator = httpContext.RequestServices?.GetService<IA2AInTaskTokenValidator>()
+                    ?? new AspNetA2AInTaskTokenValidator(httpContext, _inTaskAuthenticationScheme);
+                context.Services.Set(validator);
+            }
         }
         context.Services.Set(new A2AClient(context));
 

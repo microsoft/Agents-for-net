@@ -24,4 +24,16 @@ public sealed class A2AAdapterOptions
     /// Path prefixes, credentials, query strings, and fragments are not supported.
     /// </remarks>
     public Uri? GrpcUrl { get; set; }
+
+    /// <summary>
+    /// Gets or sets the ASP.NET Core JWT bearer scheme whose validation settings are used for in-task tokens.
+    /// </summary>
+    /// <remarks>
+    /// When omitted, uses the default authenticate scheme if it is JWT bearer; otherwise, uses the
+    /// only registered JWT bearer scheme. Select a concrete, non-forwarding bearer scheme when
+    /// multiple bearer schemes or authentication forwarding are configured.
+    /// A registered <see cref="Microsoft.Agents.Extensions.A2A.Authorization.IA2AInTaskTokenValidator"/>
+    /// takes precedence over this built-in validation.
+    /// </remarks>
+    public string? InTaskAuthenticationScheme { get; set; }
 }
