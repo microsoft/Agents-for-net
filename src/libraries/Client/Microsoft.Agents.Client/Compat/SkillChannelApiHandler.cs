@@ -1,4 +1,4 @@
-﻿// Copyright (c) Microsoft Corporation. All rights reserved.
+// Copyright (c) Microsoft Corporation. All rights reserved.
 // Licensed under the MIT License.
 
 using Microsoft.Agents.Authentication;
@@ -78,7 +78,7 @@ namespace Microsoft.Agents.Client.Compat
 
         public async Task OnDeleteActivityAsync(ClaimsIdentity claimsIdentity, string conversationId, string activityId, CancellationToken cancellationToken = default)
         {
-            var skillConversationReference = await GetSkillConversationReferenceAsync(conversationId, cancellationToken).ConfigureAwait(false);
+            var skillConversationReference = await GetSkillConversationReferenceAsync(claimsIdentity, conversationId, cancellationToken).ConfigureAwait(false);
 
             var callback = new AgentCallbackHandler(async (turnContext, ct) =>
             {
@@ -94,7 +94,7 @@ namespace Microsoft.Agents.Client.Compat
 
         public async Task<ResourceResponse> OnUpdateActivityAsync(ClaimsIdentity claimsIdentity, string conversationId, string activityId, IActivity activity, CancellationToken cancellationToken = default)
         {
-            var skillConversationReference = await GetSkillConversationReferenceAsync(conversationId, cancellationToken).ConfigureAwait(false);
+            var skillConversationReference = await GetSkillConversationReferenceAsync(claimsIdentity, conversationId, cancellationToken).ConfigureAwait(false);
 
             ResourceResponse resourceResponse = null;
             var callback = new AgentCallbackHandler(async (turnContext, ct) =>
@@ -116,7 +116,7 @@ namespace Microsoft.Agents.Client.Compat
 
         public async Task<ChannelAccount> OnGetMemberAsync(ClaimsIdentity claimsIdentity, string userId, string conversationId, CancellationToken cancellationToken = default)
         {
-            var skillConversationReference = await GetSkillConversationReferenceAsync(conversationId, cancellationToken).ConfigureAwait(false);
+            var skillConversationReference = await GetSkillConversationReferenceAsync(claimsIdentity, conversationId, cancellationToken).ConfigureAwait(false);
             ChannelAccount member = null;
 
             var callback = new AgentCallbackHandler(async (turnContext, ct) =>
@@ -156,7 +156,7 @@ namespace Microsoft.Agents.Client.Compat
 
         public async Task<ChannelAccount> OnGetConversationMemberAsync(ClaimsIdentity claimsIdentity, string userId, string conversationId, CancellationToken cancellationToken = default)
         {
-            var skillConversationReference = await GetSkillConversationReferenceAsync(conversationId, cancellationToken).ConfigureAwait(false);
+            var skillConversationReference = await GetSkillConversationReferenceAsync(claimsIdentity, conversationId, cancellationToken).ConfigureAwait(false);
             ChannelAccount member = null;
 
             var callback = new AgentCallbackHandler(async (turnContext, ct) =>
@@ -214,8 +214,10 @@ namespace Microsoft.Agents.Client.Compat
             turnContext.Activity.Value = activity.Value;
         }
 
-        private async Task<ChannelConversationReference> GetSkillConversationReferenceAsync(string conversationId, CancellationToken cancellationToken)
+        private async Task<ChannelConversationReference> GetSkillConversationReferenceAsync(ClaimsIdentity claimsIdentity, string conversationId, CancellationToken cancellationToken)
         {
+            ChannelCallbackAuthorization.RequireAuthenticated(claimsIdentity);
+
             var conversationReference = await _agentHost.GetConversationReferenceAsync(conversationId, cancellationToken).ConfigureAwait(false);
             if (conversationReference == null)
             {
@@ -224,12 +226,13 @@ namespace Microsoft.Agents.Client.Compat
                 throw new KeyNotFoundException();
             }
 
+            ChannelCallbackAuthorization.ValidateCaller(_agentHost, claimsIdentity, conversationReference);
             return conversationReference;
         }
 
         private async Task<ResourceResponse> ProcessActivityAsync(ClaimsIdentity claimsIdentity, string conversationId, string replyToActivityId, IActivity activity, CancellationToken cancellationToken)
         {
-            var skillConversationReference = await GetSkillConversationReferenceAsync(conversationId, cancellationToken).ConfigureAwait(false);
+            var skillConversationReference = await GetSkillConversationReferenceAsync(claimsIdentity, conversationId, cancellationToken).ConfigureAwait(false);
 
             ResourceResponse resourceResponse = null;
 

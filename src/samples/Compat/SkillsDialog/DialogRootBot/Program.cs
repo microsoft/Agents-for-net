@@ -14,8 +14,8 @@ using Microsoft.Extensions.Hosting;
 
 var builder = WebApplication.CreateBuilder(args);
 
-builder.Services.AddControllers();
-builder.Services.AddHttpClient();
+builder.AddAgentDefaults()
+    .AddAgentAuthorization(b => b.AddAgentAspNetAuthentication(), forceEnable: true);
 
 // Add the AgentApplication, which contains the logic for responding to user messages.
 // In this sample, the RootBot is a ActivityHandler based agent.
@@ -46,6 +46,7 @@ WebApplication app = builder.Build();
 
 // For the DialogRootBot to receive responses from DialogSkillBot
 app.UseRouting();
+app.UseAgents();
 app.MapControllers();
 
 // Map GET "/"
@@ -53,6 +54,6 @@ app.MapAgentRootEndpoint();
 
 // Map the endpoints for all agents using the [AgentInterface] attribute.
 // If there is a single IAgent/AgentApplication, the endpoints will be mapped to (e.g. "/api/message").
-app.MapAgentApplicationEndpoints(requireAuth: !app.Environment.IsDevelopment());
+app.MapAgentApplicationEndpoints(requireAuth: true);
 
 app.Run();

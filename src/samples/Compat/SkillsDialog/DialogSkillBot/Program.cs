@@ -12,7 +12,8 @@ using Microsoft.Extensions.Hosting;
 
 var builder = WebApplication.CreateBuilder(args);
 
-builder.Services.AddHttpClient();
+builder.AddAgentDefaults()
+    .AddAgentAuthorization(b => b.AddAgentAspNetAuthentication(), forceEnable: true);
 
 // The Dialog that will be run by the bot.
 builder.Services.AddSingleton<ActivityRouterDialog>();
@@ -36,11 +37,13 @@ builder.Services.AddSingleton<ConversationState>();
 
 WebApplication app = builder.Build();
 
+app.UseAgents();
+
 // Map GET "/"
 app.MapAgentRootEndpoint();
 
 // Map the endpoints for all agents using the [AgentInterface] attribute.
 // If there is a single IAgent/AgentApplication, the endpoints will be mapped to (e.g. "/api/message").
-app.MapAgentApplicationEndpoints(requireAuth: !app.Environment.IsDevelopment());
+app.MapAgentApplicationEndpoints(requireAuth: true);
 
 app.Run();

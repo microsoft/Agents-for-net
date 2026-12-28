@@ -1,4 +1,4 @@
-﻿// Copyright (c) Microsoft Corporation. All rights reserved.
+// Copyright (c) Microsoft Corporation. All rights reserved.
 // Licensed under the MIT License.
 
 using Microsoft.Agents.Authentication;
@@ -37,7 +37,7 @@ namespace Microsoft.Agents.Client.Tests
         private readonly Mock<IHttpClientFactory> _httpClientFactory = new();
         private readonly Mock<IAccessTokenProvider> _accessTokenProvider = new Mock<IAccessTokenProvider>();
 
-        public AgentResponseExtensionTests() 
+        public AgentResponseExtensionTests()
         {
             var agent1Name = "bot1";
             var agent2Name = "bot2";
@@ -200,7 +200,7 @@ namespace Microsoft.Agents.Client.Tests
             [
                 new(AuthenticationConstants.AudienceClaim, _agentHost.HostClientId),
                 new(AuthenticationConstants.AppIdClaim, _agentHost.HostClientId),
-            ]);
+            ], "test");
 
             await Assert.ThrowsAsync<KeyNotFoundException>(() => responseHandler.OnSendToConversationAsync(agent2Identity, "fakConversationId", agent2Activity));
         }
@@ -257,7 +257,7 @@ namespace Microsoft.Agents.Client.Tests
             [
                 new(AuthenticationConstants.AudienceClaim, _agentHost.HostClientId),
                 new(AuthenticationConstants.AppIdClaim, _agentHost.HostClientId),
-            ]);
+            ], "test");
 
             await responseHandler.OnSendToConversationAsync(agent2Identity, agent2ConversationId, agent2Activity);
             Assert.True(eventReceived);

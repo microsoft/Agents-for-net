@@ -6,10 +6,15 @@ using Microsoft.Agents.Connector.Types;
 using Microsoft.Agents.Core.Models;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc.Controllers;
+using Microsoft.AspNetCore.Mvc.Infrastructure;
+using Microsoft.Extensions.DependencyInjection;
 using Moq;
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
@@ -21,6 +26,51 @@ namespace Microsoft.Agents.Hosting.AspNetCore.Tests
     public class ChannelApiControllerTests
     {
         private static Activity _activity => new() { Id = "123", Text = "test" };
+
+        [Fact]
+        public void ControllerDiscovery_DoesNotExposeBaseController()
+        {
+            using var services = CreateControllerServices();
+            var actions = services.GetRequiredService<IActionDescriptorCollectionProvider>().ActionDescriptors.Items;
+
+            Assert.DoesNotContain(actions.OfType<ControllerActionDescriptor>(),
+                action => action.ControllerTypeInfo.AsType() == typeof(ChannelApiController));
+            Assert.Contains(actions.OfType<ControllerActionDescriptor>(),
+                action => action.ControllerTypeInfo.AsType() == typeof(TestChannelApiController));
+        }
+
+        [Theory]
+        [InlineData(typeof(TestChannelApiController), null)]
+        [InlineData(typeof(ProtectedChannelApiController), "CallbackPolicy")]
+        public void DerivedCallbackRoutes_RequireAuthorization(Type controllerType, string policy)
+        {
+            using var services = CreateControllerServices();
+            var actions = services.GetRequiredService<IActionDescriptorCollectionProvider>().ActionDescriptors.Items
+                .OfType<ControllerActionDescriptor>()
+                .Where(action => action.ControllerTypeInfo.AsType() == controllerType)
+                .ToArray();
+
+            Assert.NotEmpty(actions);
+            Assert.All(actions, action =>
+            {
+                var authorization = action.EndpointMetadata.OfType<IAuthorizeData>().ToArray();
+                Assert.Contains(authorization, data => data.Policy == null);
+                if (policy != null)
+                {
+                    Assert.Contains(authorization, data => data.Policy == policy);
+                }
+            });
+        }
+
+        private static ServiceProvider CreateControllerServices()
+        {
+            var services = new ServiceCollection();
+            services.AddLogging();
+            services.AddControllers()
+                .AddApplicationPart(typeof(ChannelApiController).Assembly)
+                .AddApplicationPart(typeof(TestChannelApiController).Assembly);
+            return services.BuildServiceProvider();
+        }
 
         [Fact]
         public async Task SendToConversationAsync_ShouldCallHandlerWithActivity()
@@ -336,7 +386,7 @@ namespace Microsoft.Agents.Hosting.AspNetCore.Tests
             var handler = new Mock<IChannelApiHandler>();
 
             var content = activity == null ? "" : JsonSerializer.Serialize(activity);
-            var controller = new ChannelApiController(handler.Object)
+            var controller = new TestChannelApiController(handler.Object)
             {
                 ControllerContext = new ControllerContext
                 {
@@ -357,5 +407,16 @@ namespace Microsoft.Agents.Hosting.AspNetCore.Tests
                 Mock.Verify(Handler);
             }
         }
+    }
+
+    [Route("test-callbacks")]
+    public class TestChannelApiController(IChannelApiHandler handler) : ChannelApiController(handler)
+    {
+    }
+
+    [Authorize(Policy = "CallbackPolicy")]
+    [Route("protected-callbacks")]
+    public class ProtectedChannelApiController(IChannelApiHandler handler) : ChannelApiController(handler)
+    {
     }
 }
