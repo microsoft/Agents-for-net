@@ -175,7 +175,12 @@ namespace Microsoft.Agents.Client
 
         private static string GetAgentStorageKey(ITurnContext turnContext)
         {
-            return $"{turnContext.Activity.Conversation.Id}/agentconversations";
+            AssertionHelpers.ThrowIfNull(turnContext, nameof(turnContext));
+            AssertionHelpers.ThrowIfNullOrWhiteSpace(turnContext.Activity.ChannelId, nameof(IActivity.ChannelId));
+            AssertionHelpers.ThrowIfNullOrWhiteSpace(turnContext.Activity.Conversation?.Id, nameof(ConversationAccount.Id));
+
+            // A distinct suffix prevents adopting legacy, conversation-only mappings.
+            return $"{Uri.EscapeDataString(turnContext.Activity.ChannelId)}/{Uri.EscapeDataString(turnContext.Activity.Conversation.Id)}/agentconversations/v2";
         }
 
         private static string GetAgentConversationStorageKey(string agentConversationId)
@@ -270,11 +275,7 @@ namespace Microsoft.Agents.Client
         /// <inheritdoc/>
         public async Task DeleteConversationAsync(ITurnContext turnContext, string agentConversationId, CancellationToken cancellationToken = default)
         {
-            var deleteKeys = new List<string>
-            {
-                GetAgentConversationStorageKey(agentConversationId)
-            };
-
+            var deleteKeys = new List<string>();
             string agentName = null;
             IDictionary<string, AgentConversation> agentConversations;
             var agentConversationsKey = GetAgentStorageKey(turnContext);
@@ -294,6 +295,7 @@ namespace Microsoft.Agents.Client
 
                 if (agentName != null)
                 {
+                    deleteKeys.Add(GetAgentConversationStorageKey(agentConversationId));
                     agentConversations.Remove(agentName);
                     if (agentConversations.Count == 0)
                     {
@@ -309,7 +311,10 @@ namespace Microsoft.Agents.Client
                 }
             }
 
-            await _storage.DeleteAsync([.. deleteKeys], cancellationToken).ConfigureAwait(false);   
+            if (deleteKeys.Count > 0)
+            {
+                await _storage.DeleteAsync([.. deleteKeys], cancellationToken).ConfigureAwait(false);
+            }
         }
 
         /// <inheritdoc/>
@@ -335,6 +340,10 @@ namespace Microsoft.Agents.Client
         public async Task EndAgentConversation(ITurnContext turnContext, string agentName, CancellationToken cancellationToken = default)
         {
             var agentConversationId = await GetConversation(turnContext, agentName, cancellationToken).ConfigureAwait(false);
+            if (agentConversationId == null)
+            {
+                return;
+            }
 
             await DeleteConversationAsync(turnContext, agentConversationId, cancellationToken).ConfigureAwait(false);
 

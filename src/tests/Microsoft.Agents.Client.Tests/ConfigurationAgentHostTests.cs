@@ -220,8 +220,148 @@ namespace Microsoft.Agents.Client.Tests
             Assert.Null(await host.GetConversation(turnContext, botName));
 
             // Verify ConversationIdFactory deleted the reference
-            idState = await _storage.ReadAsync([conversationId, $"{turnContext.Activity.Conversation.Id}/agentconversations"], CancellationToken.None);
+            idState = await _storage.ReadAsync([conversationId, "webchat/1/agentconversations/v2"], CancellationToken.None);
             Assert.Empty(idState);
+        }
+
+        [Theory]
+        [InlineData("channel-a", "shared", "channel-b", "shared")]
+        [InlineData("a/b", "c", "a", "b/c")]
+        [InlineData("a%2Fb", "c", "a/b", "c")]
+        public async Task Conversation_IsolatesChannelNamespaces(string firstChannel, string firstConversation, string secondChannel, string secondConversation)
+        {
+            var host = CreateConversationHost();
+            using var first = CreateTurnContext(firstChannel, firstConversation);
+            using var second = CreateTurnContext(secondChannel, secondConversation);
+
+            var firstId = await host.GetOrCreateConversationAsync(first, "downstream");
+            Assert.Null(await host.GetConversation(second, "downstream"));
+            Assert.Empty(await host.GetConversations(second));
+
+            var secondId = await host.GetOrCreateConversationAsync(second, "downstream");
+            Assert.NotEqual(firstId, secondId);
+            Assert.Equal(firstId, await host.GetOrCreateConversationAsync(first, "downstream"));
+            Assert.Equal(secondId, await host.GetOrCreateConversationAsync(second, "downstream"));
+            Assert.Equal(firstId, Assert.Single(await host.GetConversations(first)).AgentConversationId);
+            Assert.Equal(secondId, Assert.Single(await host.GetConversations(second)).AgentConversationId);
+
+            var firstReference = await host.GetConversationReferenceAsync(firstId);
+            var secondReference = await host.GetConversationReferenceAsync(secondId);
+            Assert.Equal(firstChannel, firstReference.ConversationReference.ChannelId);
+            Assert.Equal(firstConversation, firstReference.ConversationReference.Conversation.Id);
+            Assert.Equal(secondChannel, secondReference.ConversationReference.ChannelId);
+            Assert.Equal(secondConversation, secondReference.ConversationReference.Conversation.Id);
+
+            await host.DeleteConversationAsync(second, secondId);
+            Assert.Null(await host.GetConversation(second, "downstream"));
+            Assert.Equal(firstId, await host.GetConversation(first, "downstream"));
+            Assert.NotNull(await host.GetConversationReferenceAsync(firstId));
+        }
+
+        [Fact]
+        public async Task Conversation_CannotDeleteAnotherChannelsReference()
+        {
+            var host = CreateConversationHost();
+            using var first = CreateTurnContext("channel-a", "shared");
+            using var second = CreateTurnContext("channel-b", "shared");
+            var firstId = await host.GetOrCreateConversationAsync(first, "downstream");
+            var secondId = await host.GetOrCreateConversationAsync(second, "downstream");
+
+            await host.DeleteConversationAsync(second, firstId);
+
+            Assert.Equal(firstId, await host.GetConversation(first, "downstream"));
+            Assert.NotNull(await host.GetConversationReferenceAsync(firstId));
+            Assert.Equal(secondId, await host.GetConversation(second, "downstream"));
+            Assert.NotNull(await host.GetConversationReferenceAsync(secondId));
+        }
+
+        [Fact]
+        public async Task Conversation_EndDoesNotUseAnotherChannelsMapping()
+        {
+            var host = CreateConversationHost();
+            using var first = CreateTurnContext("channel-a", "shared");
+            using var second = CreateTurnContext("channel-b", "shared");
+            var firstId = await host.GetOrCreateConversationAsync(first, "downstream");
+
+            await host.EndAllConversations(second);
+            await host.EndAgentConversation(second, "downstream");
+
+            Assert.Equal(firstId, await host.GetConversation(first, "downstream"));
+            Assert.NotNull(await host.GetConversationReferenceAsync(firstId));
+        }
+
+        [Theory]
+        [InlineData("webchat", "shared", "shared")]
+        [InlineData("webchat", "shared", "webchat/shared")]
+        public async Task Conversation_IgnoresLegacyMappingsAndPreservesCallbackReferences(string channelId, string conversationId, string legacyConversationId)
+        {
+            var host = CreateConversationHost();
+            using var context = CreateTurnContext(channelId, conversationId);
+            var legacyId = Guid.NewGuid().ToString();
+            var legacyReference = new ChannelConversationReference
+            {
+                AgentName = "downstream",
+                AgentConversationId = legacyId,
+                ConversationReference = context.Activity.GetConversationReference(),
+            };
+            var legacyKey = $"{legacyConversationId}/agentconversations";
+            await _storage.WriteAsync(new Dictionary<string, object>
+            {
+                [legacyKey] = new Dictionary<string, AgentConversation>
+                {
+                    ["downstream"] = new AgentConversation { AgentName = "downstream", AgentConversationId = legacyId },
+                },
+                [legacyId] = legacyReference,
+            });
+
+            Assert.Null(await host.GetConversation(context, "downstream"));
+            Assert.Empty(await host.GetConversations(context));
+            await host.EndAllConversations(context);
+            await host.DeleteConversationAsync(context, legacyId);
+            Assert.NotNull(await host.GetConversationReferenceAsync(legacyId));
+
+            var newId = await host.GetOrCreateConversationAsync(context, "downstream");
+            Assert.NotEqual(legacyId, newId);
+            await host.DeleteConversationAsync(context, newId);
+            Assert.NotNull(await host.GetConversationReferenceAsync(legacyId));
+            Assert.Single(await _storage.ReadAsync([legacyKey]));
+        }
+
+        [Theory]
+        [InlineData(null, "shared")]
+        [InlineData("", "shared")]
+        [InlineData(" ", "shared")]
+        [InlineData("webchat", null)]
+        [InlineData("webchat", "")]
+        [InlineData("webchat", " ")]
+        public async Task Conversation_RejectsMissingNamespace(string channelId, string conversationId)
+        {
+            var host = CreateConversationHost();
+            using var context = CreateTurnContext(channelId, conversationId);
+
+            await Assert.ThrowsAnyAsync<ArgumentException>(() => host.GetOrCreateConversationAsync(context, "downstream"));
+            await Assert.ThrowsAnyAsync<ArgumentException>(() => host.GetConversation(context, "downstream"));
+            await Assert.ThrowsAnyAsync<ArgumentException>(() => host.GetConversations(context));
+            await Assert.ThrowsAnyAsync<ArgumentException>(() => host.DeleteConversationAsync(context, "downstream-id"));
+            await Assert.ThrowsAnyAsync<ArgumentException>(() => host.EndAllConversations(context));
+            await Assert.ThrowsAnyAsync<ArgumentException>(() => host.EndAgentConversation(context, "downstream"));
+        }
+
+        private ConfigurationAgentHost CreateConversationHost()
+        {
+            return new ConfigurationAgentHost(_provider.Object, _storage, _connections.Object, _httpClientFactory.Object,
+                new Dictionary<string, HttpAgentClientSettings>(), "http://localhost/", "hostId");
+        }
+
+        private static TurnContext CreateTurnContext(string channelId, string conversationId)
+        {
+            return new TurnContext(new TestAdapter(), new Activity
+            {
+                Type = ActivityTypes.Message,
+                ChannelId = channelId,
+                Conversation = new ConversationAccount { Id = conversationId },
+                From = new ChannelAccount { Id = $"{channelId}-user" },
+            });
         }
 
         [Fact]
