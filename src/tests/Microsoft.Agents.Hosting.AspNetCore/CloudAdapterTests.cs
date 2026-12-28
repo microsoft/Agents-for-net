@@ -24,11 +24,13 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
+using System.Reflection;
 using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
@@ -810,6 +812,59 @@ namespace Microsoft.Agents.Hosting.AspNetCore.Tests
             cts.Cancel();
 
             Assert.NotEqual(StatusCodes.Status500InternalServerError, context.Response.StatusCode);
+        }
+
+        [Theory]
+        [InlineData(ActivityTypes.Message, DeliveryModes.ExpectReplies, false)]
+        [InlineData(ActivityTypes.Message, DeliveryModes.ExpectReplies, true)]
+        [InlineData(ActivityTypes.Message, DeliveryModes.Stream, true)]
+        [InlineData(ActivityTypes.Invoke, DeliveryModes.Normal, true)]
+        public async Task ProcessAsync_Cancellation_RemovesResponseQueueAfterTurnCompletes(string activityType, string deliveryMode, bool cancelTurn)
+        {
+            var started = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var finishTurn = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var agent = new Mock<IAgent>();
+            agent.Setup(value => value.OnTurnAsync(It.IsAny<ITurnContext>(), It.IsAny<CancellationToken>()))
+                .Returns<ITurnContext, CancellationToken>(async (_, token) =>
+                {
+                    started.SetResult(true);
+                    await finishTurn.Task;
+                    if (cancelTurn)
+                    {
+                        token.ThrowIfCancellationRequested();
+                    }
+                });
+            var record = UseRecord(_ => agent.Object);
+            record.Adapter.OnTurnError = null;
+            var activity = activityType == ActivityTypes.Invoke
+                ? CreateInvokeActivity(deliveryMode)
+                : CreateMessageActivity(deliveryMode);
+            var context = CreateHttpContext(activity);
+            context.TraceIdentifier = Guid.NewGuid().ToString();
+            var responseQueue = (ChannelResponseQueue)typeof(CloudAdapter)
+                .GetField("_responseQueue", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(record.Adapter);
+            var entries = (ConcurrentDictionary<string, ChannelInfo>)typeof(ChannelResponseQueue)
+                .GetField("_conversations", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(responseQueue);
+            using var cancellation = new CancellationTokenSource();
+
+            var request = record.Adapter.ProcessAsync(context.Request, context.Response, record.Agent, cancellation.Token);
+            ChannelInfo channelInfo = null;
+            try
+            {
+                await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                Assert.True(entries.TryGetValue(context.TraceIdentifier, out channelInfo));
+                cancellation.Cancel();
+                await request.WaitAsync(TimeSpan.FromSeconds(10));
+                Assert.NotEqual(StatusCodes.Status500InternalServerError, context.Response.StatusCode);
+            }
+            finally
+            {
+                finishTurn.TrySetResult(true);
+            }
+
+            await channelInfo.channel.Reader.Completion.WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.True(SpinWait.SpinUntil(() => entries.IsEmpty, TimeSpan.FromSeconds(10)));
+            Assert.Empty(entries);
         }
 
         [Fact]

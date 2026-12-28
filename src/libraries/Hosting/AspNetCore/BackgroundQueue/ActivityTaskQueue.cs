@@ -17,7 +17,7 @@ namespace Microsoft.Agents.Hosting.AspNetCore.BackgroundQueue
     /// <summary>
     /// Singleton queue, used to transfer an ActivityWithClaims to the <see cref="Microsoft.Agents.Hosting.AspNetCore.BackgroundQueue.HostedActivityService"/>.
     /// </summary>
-    internal class ActivityTaskQueue : IActivityTaskQueue
+    internal class ActivityTaskQueue : IDeferredActivityTaskQueue
     {
         private readonly SemaphoreSlim _signal = new(0);
         private readonly EventWaitHandle _queueEmpty = new(true, EventResetMode.ManualReset);
@@ -26,6 +26,22 @@ namespace Microsoft.Agents.Hosting.AspNetCore.BackgroundQueue
 
         /// <inheritdoc/>
         public bool QueueBackgroundActivity(ClaimsIdentity claimsIdentity, IChannelAdapter adapter, IActivity activity, bool proactive = false, string proactiveAudience = null, Type agentType = null, Func<InvokeResponse, Task> onComplete = null, IHeaderDictionary headers = null)
+        {
+            return QueueActivity(claimsIdentity, adapter, activity, proactive, proactiveAudience, agentType, onComplete, headers, null);
+        }
+
+        /// <inheritdoc/>
+        public bool QueueDeferredActivity(ClaimsIdentity claimsIdentity, IChannelAdapter adapter, IActivity activity,
+            Type agentType, Func<IServiceProvider, IAgent> agentResolver, IHeaderDictionary headers = null)
+        {
+            ArgumentNullException.ThrowIfNull(agentType);
+            ArgumentNullException.ThrowIfNull(agentResolver);
+            return QueueActivity(claimsIdentity, adapter, activity, false, null, agentType, null, headers, agentResolver);
+        }
+
+        private bool QueueActivity(ClaimsIdentity claimsIdentity, IChannelAdapter adapter, IActivity activity,
+            bool proactive, string proactiveAudience, Type agentType, Func<InvokeResponse, Task> onComplete,
+            IHeaderDictionary headers, Func<IServiceProvider, IAgent> agentResolver)
         {
             ArgumentNullException.ThrowIfNull(claimsIdentity);
             ArgumentNullException.ThrowIfNull(adapter);
@@ -43,6 +59,7 @@ namespace Microsoft.Agents.Hosting.AspNetCore.BackgroundQueue
             { 
                 ChannelAdapter = adapter, 
                 AgentType = agentType, 
+                AgentResolver = agentResolver,
                 ClaimsIdentity = claimsIdentity, 
                 Activity = activity, 
                 IsProactive = proactive, 

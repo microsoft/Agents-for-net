@@ -26,6 +26,14 @@ namespace Microsoft.Agents.Hosting.AspNetCore.BackgroundQueue
         public Type AgentType { get; set; }
 
         /// <summary>
+        /// Gets or sets the endpoint's agent registration resolver. When present, it takes precedence over
+        /// <see cref="Microsoft.Agents.Hosting.AspNetCore.BackgroundQueue.ActivityWithClaims.AgentType"/>.
+        /// </summary>
+        /// <remarks>The resolver is invoked with the worker's execution service provider and must not capture
+        /// request-scoped dependencies or the HTTP request service provider.</remarks>
+        public Func<IServiceProvider, IAgent> AgentResolver { get; set; }
+
+        /// <summary>
         /// <see cref="System.Security.Claims.ClaimsIdentity"/> retrieved from a call to authentication.
         /// </summary>
         public ClaimsIdentity ClaimsIdentity { get; set; }
