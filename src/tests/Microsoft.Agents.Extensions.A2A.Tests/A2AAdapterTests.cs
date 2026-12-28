@@ -6,6 +6,7 @@ using A2AProtocolAgentCard = A2A.AgentCard;
 using Microsoft.Agents.Builder;
 using Microsoft.Agents.Builder.App;
 using Microsoft.Agents.Builder.App.UserAuth;
+using Microsoft.Agents.Builder.State;
 using Microsoft.Agents.Builder.Tests.App.TestUtils;
 using Microsoft.Agents.Builder.UserAuth;
 using Microsoft.Agents.Authentication;
@@ -18,6 +19,7 @@ using Microsoft.Agents.Extensions.A2A.ProtocolExtensions;
 using Microsoft.Agents.Extensions.A2A.ProtocolExtensions.InTaskAuthorization;
 using Microsoft.Agents.Storage;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
@@ -25,6 +27,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.IdentityModel.Tokens;
 using Moq;
 using System;
 using System.Collections.Generic;
@@ -1391,10 +1394,13 @@ public class A2AAdapterTests
         Assert.Empty(await record.Storage.ReadAsync<object>([storageKey], CancellationToken.None));
     }
 
-    [Fact]
-    public async Task ResumeAuthAsync_WithoutTrustedTokenValidation_KeepsUserStateUnavailable()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ResumeAuthAsync_WithoutTrustedTokenValidation_DoesNotRunProtectedRoute(bool opaqueToken)
     {
         var connections = Mock.Of<IConnections>();
+        var routeRan = false;
         var record = UseRecord(record =>
         {
             var authorization = CreateInTaskAuthorization("request", record.Storage, connections);
@@ -1416,9 +1422,8 @@ public class A2AAdapterTests
             extension.Skill("protected", skill => skill
                 .OnMessage("Hello", async (context, state, cancellationToken) =>
                 {
-                    Assert.Throws<InvalidOperationException>(
-                        () => state.User.GetValue<bool>("authorized"));
-                    await context.SendActivityAsync("user-state-unavailable", cancellationToken: cancellationToken);
+                    routeRan = true;
+                    await context.SendActivityAsync("protected", cancellationToken: cancellationToken);
                 }, autoSigninHandlers: ["request"]));
             return agent;
         });
@@ -1435,7 +1440,7 @@ public class A2AAdapterTests
         var initialTask = ReadTaskResponse(initialContext);
         var resumeContext = CreateResumeAuthContext(
             initialTask,
-            CreateDelegatedToken("forged-tenant", "forged-user"));
+            opaqueToken ? "opaque-token" : CreateDelegatedToken("forged-tenant", "forged-user"));
 
         var resumeResult = await record.Adapter.ProcessJsonRpcAsync(
             resumeContext.Request,
@@ -1444,9 +1449,175 @@ public class A2AAdapterTests
             CancellationToken.None);
         await resumeResult.ExecuteAsync(resumeContext);
 
-        var completedTask = ReadTaskResponse(resumeContext);
-        Assert.Equal(TaskState.Completed, completedTask.Status.State);
-        Assert.Equal("user-state-unavailable", completedTask.Status.Message.Parts[0].Text);
+        Assert.False(routeRan);
+        Assert.Equal(TaskState.AuthRequired, ReadTaskResponse(resumeContext).Status.State);
+    }
+
+    [Theory]
+    [InlineData("valid", true, false, false)]
+    [InlineData("valid", true, true, false)]
+    [InlineData("missing-scope", false, true, false)]
+    [InlineData("signature", false, false, false)]
+    [InlineData("issuer", false, false, false)]
+    [InlineData("audience", false, false, false)]
+    [InlineData("expired", false, false, false)]
+    [InlineData("unsigned", false, false, false)]
+    [InlineData("opaque", false, false, false)]
+    [InlineData("valid", true, false, true)]
+    [InlineData("valid", true, true, true)]
+    [InlineData("missing-scope", false, true, true)]
+    [InlineData("signature", false, false, true)]
+    [InlineData("issuer", false, false, true)]
+    [InlineData("audience", false, false, true)]
+    [InlineData("expired", false, false, true)]
+    [InlineData("unsigned", false, false, true)]
+    [InlineData("opaque", false, false, true)]
+    public async Task ResumeAuthAsync_WithTokenValidator_ValidatesBeforeRunningProtectedRoute(
+        string tokenKind, bool authorized, bool enforceRequiredScopes, bool useAspNetDefault)
+    {
+        var connections = Mock.Of<IConnections>();
+        var routeRan = false;
+        var token = ValidatingInTaskTokenValidator.CreateToken(tokenKind);
+        var record = UseRecord(record =>
+        {
+            var authorization = CreateInTaskAuthorization(
+                "request", record.Storage, connections, enforceRequiredScopes: enforceRequiredScopes);
+            var options = new TestApplicationOptions(record.Storage)
+            {
+                UserAuthorization = new UserAuthorizationOptions(
+                    NullLoggerFactory.Instance, record.Storage, connections, authorization)
+                {
+                    DefaultHandlerName = "request",
+                    AutoSignIn = UserAuthorizationOptions.AutoSignInOff,
+                },
+            };
+            var agent = new TestApplication(options);
+            var extension = new A2AAgentExtension(agent);
+            agent.RegisteredExtensions.Add(extension);
+            extension.Skill("protected", skill => skill
+                .OnMessage("Hello", async (context, state, cancellationToken) =>
+                {
+                    routeRan = true;
+                    state.User.SetValue("authorized", true);
+                    await context.SendActivityAsync(
+                        (await authorization.GetRefreshedUserTokenAsync(context)).Token,
+                        cancellationToken: cancellationToken);
+                }, autoSigninHandlers: ["request"]));
+            return agent;
+        });
+
+        var initialContext = CreateHttpContext(JsonSerializer.Serialize(CreateSendMessageRequest("validated-in-task")));
+        initialContext.Request.Headers[A2AExtensionsHeader] = InTaskAuthorizationExtension.Uri;
+        await ExecuteJsonRpcAsync(record.Adapter, record.Agent, initialContext, CancellationToken.None);
+        var resumeContext = CreateResumeAuthContext(ReadTaskResponse(initialContext), token);
+        await ExecuteJsonRpcAsync(record.Adapter, record.Agent, resumeContext, CancellationToken.None,
+            ConfigureAuthentication);
+
+        Assert.Equal(authorized, routeRan);
+        var task = ReadTaskResponse(resumeContext);
+        Assert.Equal(authorized ? TaskState.Completed : TaskState.AuthRequired, task.Status.State);
+        if (authorized)
+        {
+            Assert.Equal(token, task.Status.Message.Parts[0].Text);
+        }
+        else
+        {
+            var retryContext = CreateResumeAuthContext(task, token);
+            await ExecuteJsonRpcAsync(record.Adapter, record.Agent, retryContext, CancellationToken.None,
+                ConfigureAuthentication);
+            Assert.False(routeRan);
+            Assert.Equal(TaskState.AuthRequired, ReadTaskResponse(retryContext).Status.State);
+        }
+
+        void ConfigureAuthentication(IServiceCollection services)
+        {
+            services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(options =>
+            {
+                options.TokenValidationParameters = ValidatingInTaskTokenValidator.CreateValidationParameters();
+                if (!useAspNetDefault)
+                {
+                    options.Events = new JwtBearerEvents
+                    {
+                        OnTokenValidated = context =>
+                        {
+                            context.Fail("Only the developer-supplied validator should be used.");
+                            return Task.CompletedTask;
+                        },
+                    };
+                }
+            });
+            if (!useAspNetDefault)
+            {
+                services.AddSingleton<IA2AInTaskTokenValidator, ValidatingInTaskTokenValidator>();
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData("success", true)]
+    [InlineData("failure", false)]
+    [InlineData("empty-token", false)]
+    [InlineData("empty-override", false)]
+    public async Task ResumeAuthAsync_WithOBO_RequiresSuccessfulEffectiveExchange(string exchangeResult, bool authorized)
+    {
+        var token = CreateDelegatedToken("tenant", "user");
+        IList<string> scopes = ["User.Read"];
+        var provider = new Mock<IAccessTokenProvider>();
+        var exchange = provider.As<IOBOExchange>()
+            .Setup(value => value.AcquireTokenOnBehalfOf(scopes, token));
+        if (exchangeResult == "failure")
+        {
+            exchange.ThrowsAsync(new InvalidOperationException("Exchange rejected."));
+        }
+        else
+        {
+            exchange.ReturnsAsync(new TokenResponse
+            {
+                Token = exchangeResult == "empty-token" ? "" : "exchanged-token",
+                Expiration = DateTimeOffset.UtcNow.AddMinutes(30),
+            });
+        }
+        IAccessTokenProvider configuredProvider = provider.Object;
+        var connections = new Mock<IConnections>();
+        connections.Setup(value => value.TryGetConnection("obo", out configuredProvider)).Returns(true);
+        var routeRan = false;
+        var record = UseRecord(record =>
+        {
+            var authorization = CreateInTaskAuthorization("request", record.Storage, connections.Object, "obo", scopes);
+            var agent = new TestApplication(new TestApplicationOptions(record.Storage));
+            var extension = new A2AAgentExtension(agent);
+            agent.RegisteredExtensions.Add(extension);
+            async Task SignInAsync(ITurnContext context, ITurnState state, CancellationToken cancellationToken)
+            {
+                var response = await authorization.SignInUserAsync(
+                    context,
+                    exchangeScopes: exchangeResult == "empty-override" ? [] : null,
+                    cancellationToken: cancellationToken);
+                if (response != null)
+                {
+                    routeRan = true;
+                    await context.SendActivityAsync(response.Token, cancellationToken: cancellationToken);
+                }
+            }
+            agent.OnActivity(ActivityTypes.Message, SignInAsync);
+            agent.OnActivity(ActivityTypes.Event, SignInAsync);
+            return agent;
+        });
+
+        var initialContext = CreateHttpContext(JsonSerializer.Serialize(CreateSendMessageRequest("obo-in-task")));
+        initialContext.Request.Headers[A2AExtensionsHeader] = InTaskAuthorizationExtension.Uri;
+        await ExecuteJsonRpcAsync(record.Adapter, record.Agent, initialContext, CancellationToken.None);
+        var resumeContext = CreateResumeAuthContext(ReadTaskResponse(initialContext), token);
+
+        await ExecuteJsonRpcAsync(record.Adapter, record.Agent, resumeContext, CancellationToken.None);
+
+        Assert.Equal(authorized, routeRan);
+        var task = ReadTaskResponse(resumeContext);
+        Assert.Equal(authorized ? TaskState.Completed : TaskState.AuthRequired, task.Status.State);
+        if (authorized)
+        {
+            Assert.Equal("exchanged-token", task.Status.Message.Parts[0].Text);
+        }
     }
 
     [Fact]
@@ -1611,6 +1782,12 @@ public class A2AAdapterTests
     public async Task AuthResponseAsync_WithMatchingRequest_ReplaysOriginalActivity(bool useHttpJson)
     {
         var connections = Mock.Of<IConnections>();
+        var validator = new Mock<IA2AInTaskTokenValidator>(MockBehavior.Strict);
+        validator.Setup(value => value.ValidateTokenAsync(
+                It.IsAny<ITurnContext>(),
+                It.Is<string>(token => token == "first-token" || token == "second-token"),
+                It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
         var routed = 0;
         var resumeEventSeen = false;
         object resumeEventValue = null;
@@ -1662,6 +1839,7 @@ public class A2AAdapterTests
         }));
         record.Adapter.Use(new CaptureTurnContextMiddleware(context =>
         {
+            context.Services.Set(validator.Object);
             if (context.Activity.IsType(ActivityTypes.Event)
                 && string.Equals(context.Activity.Name, InTaskAuthorizationExtension.AuthResponseEventName, StringComparison.Ordinal))
             {
@@ -2341,7 +2519,8 @@ public class A2AAdapterTests
         IStorage storage,
         IConnections connections,
         string oboConnectionName = null,
-        IList<string> oboScopes = null)
+        IList<string> oboScopes = null,
+        bool enforceRequiredScopes = false)
     {
         return new A2AUserAuthorization(
             name,
@@ -2363,9 +2542,57 @@ public class A2AAdapterTests
                     },
                 },
                 RequiredScopes = ["agent.read"],
+                EnforceRequiredScopes = enforceRequiredScopes,
                 OBOConnectionName = oboConnectionName,
                 OBOScopes = oboScopes,
             });
+    }
+
+    private sealed class ValidatingInTaskTokenValidator : IA2AInTaskTokenValidator
+    {
+        private static readonly SymmetricSecurityKey SigningKey = new(
+            Encoding.UTF8.GetBytes("a2a-in-task-validation-test-key-1234567890"));
+
+        public Task ValidateTokenAsync(ITurnContext turnContext, string token, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            new JwtSecurityTokenHandler().ValidateToken(token, CreateValidationParameters(), out _);
+            return Task.CompletedTask;
+        }
+
+        internal static TokenValidationParameters CreateValidationParameters()
+            => new()
+            {
+                IssuerSigningKey = SigningKey,
+                ValidateIssuerSigningKey = true,
+                ValidIssuer = "https://issuer.example",
+                ValidateIssuer = true,
+                ValidAudience = "agent-api",
+                ValidateAudience = true,
+                RequireSignedTokens = true,
+                RequireExpirationTime = true,
+                ValidateLifetime = true,
+                ClockSkew = TimeSpan.Zero,
+            };
+
+        internal static string CreateToken(string tokenKind)
+        {
+            if (tokenKind == "opaque")
+            {
+                return "opaque-token";
+            }
+
+            var key = tokenKind == "signature"
+                ? new SymmetricSecurityKey(Encoding.UTF8.GetBytes("a2a-untrusted-validation-test-key-1234567890"))
+                : SigningKey;
+            var token = new JwtSecurityToken(
+                issuer: tokenKind == "issuer" ? "https://untrusted.example" : "https://issuer.example",
+                audience: tokenKind == "audience" ? "another-api" : "agent-api",
+                claims: [new Claim("sub", "user"), new Claim("scp", tokenKind == "missing-scope" ? "agent.write" : "agent.read")],
+                expires: tokenKind == "expired" ? DateTime.UtcNow.AddMinutes(-5) : DateTime.UtcNow.AddMinutes(30),
+                signingCredentials: tokenKind == "unsigned" ? null : new SigningCredentials(key, SecurityAlgorithms.HmacSha256));
+            return new JwtSecurityTokenHandler().WriteToken(token);
+        }
     }
 
     private static DefaultHttpContext CreateResumeAuthContext(AgentTask task, string token)
@@ -2440,12 +2667,14 @@ public class A2AAdapterTests
         A2AAdapter adapter,
         IAgent agent,
         DefaultHttpContext context,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Action<IServiceCollection> configureServices = null)
     {
         var builder = WebApplication.CreateBuilder();
         builder.Services.AddLogging();
         builder.Services.AddSingleton(adapter);
         builder.Services.AddSingleton(agent);
+        configureServices?.Invoke(builder.Services);
 
         await using var app = builder.Build();
         app.MapA2AJsonRpc(requireAuth: false, path: "/a2a");
