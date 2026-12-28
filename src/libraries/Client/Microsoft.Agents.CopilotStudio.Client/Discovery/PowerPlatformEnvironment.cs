@@ -14,6 +14,16 @@ namespace Microsoft.Agents.CopilotStudio.Client.Discovery
         /// </summary>
         static readonly string ApiVersion = "2022-03-01-preview";
 
+        internal static string EscapeConversationId(string conversationId)
+        {
+            // Escaping leaves exact dot segments unchanged, allowing URI canonicalization to remove them.
+            if (conversationId == "." || conversationId == "..")
+            {
+                throw new ArgumentException("A conversation ID cannot be a URI dot segment.", nameof(conversationId));
+            }
+            return Uri.EscapeDataString(conversationId);
+        }
+
         internal static Uri GetConversationEndpointsDiscoveryUrl(ConnectionSettings settings)
         {
             // Reuse cloud and environment resolution without retaining the legacy invocation path.
@@ -306,7 +316,7 @@ namespace Microsoft.Agents.CopilotStudio.Client.Discovery
             else
             {
                 var conversationSuffix = createSubscribeLink ? "/subscribe" : string.Empty;
-                builder.Path = $"/copilotstudio/{agentPathName}/authenticated/bots/{schemaName}/conversations/{conversationId}{conversationSuffix}";
+                builder.Path = $"/copilotstudio/{agentPathName}/authenticated/bots/{schemaName}/conversations/{EscapeConversationId(conversationId!)}{conversationSuffix}";
             }
             return builder.Uri;
         }
@@ -346,8 +356,8 @@ namespace Microsoft.Agents.CopilotStudio.Client.Discovery
             else
             {
                 builder.Path = createSubscribeLink
-                    ? $"{builder.Path}/conversations/{conversationId}/subscribe"
-                    : $"{builder.Path}/conversations/{conversationId}";
+                    ? $"{builder.Path}/conversations/{EscapeConversationId(conversationId!)}/subscribe"
+                    : $"{builder.Path}/conversations/{EscapeConversationId(conversationId!)}";
             }
 
             return builder.Uri;
@@ -450,7 +460,7 @@ namespace Microsoft.Agents.CopilotStudio.Client.Discovery
             builder.Scheme = "https";
             builder.Host = host;
             builder.Query = $"api-version={ApiVersion}";
-            builder.Path = $"/powervirtualagents/orchestrated/{cdsBotId}/conversations/{conversationId}";
+            builder.Path = $"/powervirtualagents/orchestrated/{cdsBotId}/conversations/{EscapeConversationId(conversationId)}";
             return builder.Uri;
         }
 
@@ -478,7 +488,7 @@ namespace Microsoft.Agents.CopilotStudio.Client.Discovery
                 builder.Path = builder.Path.Substring(0, builder.Path.IndexOf("/conversations"));
             }
 
-            builder.Path = $"{builder.Path}/conversations/{conversationId}";
+            builder.Path = $"{builder.Path}/conversations/{EscapeConversationId(conversationId)}";
             return builder.Uri;
         }
 

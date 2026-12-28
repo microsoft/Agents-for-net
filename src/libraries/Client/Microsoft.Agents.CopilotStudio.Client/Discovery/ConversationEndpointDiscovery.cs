@@ -97,7 +97,9 @@ namespace Microsoft.Agents.CopilotStudio.Client.Discovery
                 {
                     throw new ArgumentException("A conversation ID is required for this operation.", nameof(conversationId));
                 }
-                return new Uri(url!.Replace("{conversationId}", Uri.EscapeDataString(conversationId ?? string.Empty)));
+                return operation == "createConversation"
+                    ? new Uri(url!)
+                    : new Uri(url!.Replace("{conversationId}", PowerPlatformEnvironment.EscapeConversationId(conversationId!)));
             }
         }
     }
