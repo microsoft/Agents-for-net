@@ -523,6 +523,43 @@ namespace Microsoft.Agents.Builder.Tests.App
 
         #region Build Tests
 
+        [Theory]
+        [InlineData("example.invalid/")]
+        [InlineData("example.invalid?")]
+        [InlineData("example.invalid#")]
+        [InlineData("127.0.0.1?")]
+        public void Build_WithInjectedParentChannel_RejectsServiceUrlSynthesis(string channel)
+        {
+            var builder = CreateConversationOptionsBuilder.Create(TestAgentClientId, new ChannelId(channel))
+                .WithUser(TestUserId);
+
+            var exception = Assert.Throws<ArgumentException>(() => builder.Build());
+
+            Assert.Equal("channelId", exception.ParamName);
+        }
+
+        [Theory]
+        [InlineData("webchat:subchannel", "https://webchat.botframework.com/")]
+        [InlineData("msteams:subchannel", "https://smba.trafficmanager.net/teams/")]
+        public void Build_WithSubchannel_DerivesServiceUrlFromParent(string channel, string expectedUrl)
+        {
+            var options = CreateConversationOptionsBuilder.Create(TestAgentClientId, new ChannelId(channel))
+                .WithUser(TestUserId)
+                .Build();
+
+            Assert.Equal(expectedUrl, options.ServiceUrl);
+        }
+
+        [Fact]
+        public void Build_WithCustomChannelAndExplicitServiceUrl_PreservesServiceUrl()
+        {
+            var options = CreateConversationOptionsBuilder.Create(TestAgentClientId, new ChannelId("custom_channel"), TestServiceUrl)
+                .WithUser(TestUserId)
+                .Build();
+
+            Assert.Equal(TestServiceUrl, options.ServiceUrl);
+        }
+
         [Fact]
         public void Build_ShouldThrowWhenMembersNotSet()
         {
