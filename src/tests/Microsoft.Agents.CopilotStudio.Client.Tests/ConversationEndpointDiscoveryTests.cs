@@ -74,6 +74,105 @@ namespace Microsoft.Agents.CopilotStudio.Client.Tests
         }
 
         [Theory]
+        [InlineData("discovered")]
+        [InlineData("prebuilt")]
+        [InlineData("direct")]
+        public async Task PublicOperationsConfineUntrustedConversationIds(string route)
+        {
+            var settings = Settings();
+            if (route == "prebuilt")
+            {
+                settings.CopilotAgentType = AgentType.Prebuilt;
+            }
+            else if (route == "direct")
+            {
+                settings.DirectConnectUrl = Root();
+            }
+            var requests = new List<string>();
+            var client = Client(settings, new Handler((request, ct) =>
+            {
+                if (request.Method == HttpMethod.Get)
+                {
+                    return Task.FromResult(DiscoveryResponse());
+                }
+                Assert.Equal("caller-token", request.Headers.Authorization?.Parameter);
+                requests.Add(request.RequestUri.AbsoluteUri);
+                var content = new StringContent("");
+                content.Headers.ContentType = new MediaTypeHeaderValue("text/event-stream");
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = content });
+            }), _ => Task.FromResult("caller-token"));
+
+            foreach (var operation in new[] { "ask", "execute", "send", "subscribe" })
+            {
+                await InvokeAsync(client, operation, "../../otherBot/conversations/victim");
+                var root = route == "prebuilt" ? Root().Replace("dataverse-backed", "prebuilt") : Root();
+                var suffix = operation == "subscribe" ? "/subscribe" : "";
+                var query = route == "discovered"
+                    ? operation == "subscribe" ? "?api-version=subscribe-version" : "?api-version=execute-version&extra=2"
+                    : "?api-version=2022-03-01-preview";
+                Assert.Equal(root + "/..%2F..%2FotherBot%2Fconversations%2Fvictim" + suffix + query, requests[requests.Count - 1]);
+            }
+            Assert.Equal(4, requests.Count);
+        }
+
+        [Theory]
+        [InlineData("discovered", ".")]
+        [InlineData("discovered", "..")]
+        [InlineData("prebuilt", ".")]
+        [InlineData("prebuilt", "..")]
+        [InlineData("direct", ".")]
+        [InlineData("direct", "..")]
+        public async Task PublicOperationsRejectDotSegmentsBeforeSendingOperation(string route, string conversationId)
+        {
+            var settings = Settings();
+            if (route == "prebuilt")
+            {
+                settings.CopilotAgentType = AgentType.Prebuilt;
+            }
+            else if (route == "direct")
+            {
+                settings.DirectConnectUrl = Root();
+            }
+            var operationRequests = new List<string>();
+            var client = Client(settings, new Handler((request, ct) =>
+            {
+                if (request.Method == HttpMethod.Get)
+                {
+                    return Task.FromResult(DiscoveryResponse());
+                }
+                operationRequests.Add(request.RequestUri.AbsoluteUri);
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{\"activities\":[]}") });
+            }), _ => Task.FromResult("caller-token"));
+
+            foreach (var operation in new[] { "ask", "execute", "send", "subscribe" })
+            {
+                var exception = await Assert.ThrowsAsync<ArgumentException>(() => InvokeAsync(client, operation, conversationId));
+                Assert.Equal("conversationId", exception.ParamName);
+            }
+            Assert.Empty(operationRequests);
+        }
+
+        private static async Task InvokeAsync(CopilotClient client, string operation, string conversationId)
+        {
+            if (operation == "subscribe")
+            {
+#pragma warning disable CS0618 // Exercise the existing internal-only subscription surface.
+                await foreach (var item in client.SubscribeAsync(conversationId, null, CancellationToken.None))
+#pragma warning restore CS0618
+                {
+                    Assert.NotNull(item);
+                }
+                return;
+            }
+            await DrainAsync(operation switch
+            {
+                "ask" => client.AskQuestionAsync("hello", conversationId),
+                "execute" => client.ExecuteAsync(conversationId, new Activity(), CancellationToken.None),
+                _ => client.SendActivityAsync(new Activity { Conversation = new ConversationAccount { Id = conversationId } })
+            });
+        }
+
+        [Theory]
         [InlineData(PowerPlatformCloud.Test, "Default-5cae182f-63ff-49f9-9f35-3acc2724e738", Host)]
         [InlineData(PowerPlatformCloud.Prod, "11111111-1111-1111-1111-111111111111", "111111111111111111111111111111.11.environment.api.powerplatform.com")]
         public void DiscoveryUrlUsesEnvironmentCloudAndEscapedSchema(PowerPlatformCloud cloud, string environment, string host)
