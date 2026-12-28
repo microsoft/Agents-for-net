@@ -17,6 +17,62 @@ namespace Microsoft.Agents.Model.Tests
     public class ObjectSerializationTests
     {
         [Theory]
+        [InlineData("requestId")]
+        [InlineData("RequestId")]
+        [InlineData("REQUESTID")]
+        public void ActivityDeserialization_IgnoresInternalRequestIds(string propertyName)
+        {
+            var json = $"{{\"type\":\"message\",\"{propertyName}\":\"caller-controlled\",\"relatesTo\":{{\"{propertyName}\":\"caller-controlled\",\"activityId\":\"original\"}}}}";
+
+            var activity = ProtocolJsonSerializer.ToObject<Activity>(json);
+
+            Assert.Null(activity.RequestId);
+            Assert.Null(activity.RelatesTo.RequestId);
+            Assert.Equal("original", activity.RelatesTo.ActivityId);
+        }
+
+        [Theory]
+        [InlineData("\"caller-controlled\"")]
+        [InlineData("null")]
+        [InlineData("123")]
+        [InlineData("true")]
+        [InlineData("{\"nested\":[{\"text\":\"not-a-message\"}]}")]
+        [InlineData("[{\"nested\":{\"text\":\"not-a-message\"}}]")]
+        public void ActivityDeserialization_SkipsEntireIgnoredValue(string ignoredValue)
+        {
+            var json = $"{{\"requestId\":{ignoredValue},\"type\":\"message\",\"text\":\"after-ignored-value\",\"custom\":\"preserved\"}}";
+
+            var activity = ProtocolJsonSerializer.ToObject<Activity>(json);
+
+            Assert.Null(activity.RequestId);
+            Assert.Equal("message", activity.Type);
+            Assert.Equal("after-ignored-value", activity.Text);
+            Assert.Equal("preserved", activity.Properties["custom"].GetString());
+            Assert.DoesNotContain("requestId", activity.Properties.Keys);
+        }
+
+        [Fact]
+        public void TypingSerialization_DoesNotDiscloseInternalRequestId()
+        {
+            var incoming = new Activity(ActivityTypes.Message)
+            {
+                Id = "incoming",
+                RequestId = "internal-queue-id",
+                Conversation = new ConversationAccount { Id = "conversation" }
+            };
+            var reference = incoming.GetConversationReference();
+            var typing = new Activity(ActivityTypes.Typing) { RelatesTo = reference };
+
+            using var json = JsonDocument.Parse(ProtocolJsonSerializer.ToJson(typing));
+            var relatesTo = json.RootElement.GetProperty("relatesTo");
+
+            Assert.Equal("internal-queue-id", reference.RequestId);
+            Assert.Equal("incoming", relatesTo.GetProperty("activityId").GetString());
+            Assert.False(relatesTo.TryGetProperty("requestId", out _));
+            Assert.DoesNotContain("internal-queue-id", json.RootElement.GetRawText());
+        }
+
+        [Theory]
         [InlineData("10")]
         [InlineData("{not-json")]
         [InlineData("[not-json")]

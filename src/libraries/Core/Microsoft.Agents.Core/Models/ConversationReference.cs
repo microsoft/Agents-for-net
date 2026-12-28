@@ -125,6 +125,7 @@ namespace Microsoft.Agents.Core.Models
         /// <summary> (Optional) A BCP-47 locale name for the referenced conversation. </summary>
         public string Locale { get; set; }
 
+        [JsonIgnore]
         public string RequestId { get; set; }
 
         public string DeliveryMode { get; set; }
