@@ -1,4 +1,4 @@
-﻿// Copyright (c) Microsoft Corporation. All rights reserved.
+// Copyright (c) Microsoft Corporation. All rights reserved.
 // Licensed under the MIT License.
 
 using Microsoft.Agents.Builder.Telemetry.TurnContext;
@@ -25,6 +25,14 @@ namespace Microsoft.Agents.Builder
     /// <seealso cref="Microsoft.Agents.Builder.IAgent"/>
     public class TurnContext : ITurnContext, IDisposable
     {
+        private static readonly AsyncLocal<SendScope> ActiveSend = new();
+
+        private sealed class SendScope(IActivity[] activities, SendActivitiesHandler handler)
+        {
+            internal IActivity[] Activities { get; } = activities;
+            internal SendActivitiesHandler Handler { get; } = handler;
+        }
+
         private readonly IList<SendActivitiesHandler> _onSendActivities = [];
         private readonly IList<UpdateActivityHandler> _onUpdateActivity = [];
         private readonly IList<DeleteActivityHandler> _onDeleteActivity = [];
@@ -195,6 +203,39 @@ namespace Microsoft.Agents.Builder
             }
         }
 
+        /// <summary>
+        /// Sends a batch with a scoped handler immediately before adapter delivery, after outgoing hooks.
+        /// </summary>
+        /// <remarks>
+        /// Requires a context whose sends delegate to <see cref="Microsoft.Agents.Builder.TurnContext"/>.
+        /// The handler sees the post-hook batch and may decorate it or supply channel-specific transport.
+        /// Its next delegate retains normal adapter routing. Nested sends of other activities do not
+        /// inherit the handler, and suppressed sends never invoke it. Normal response tracking is retained.
+        /// </remarks>
+        /// <param name="turnContext">The context through which the batch is sent.</param>
+        /// <param name="activities">The original activities, before hooks replace or add items.</param>
+        /// <param name="handler">The handler for this batch's terminal delivery operation.</param>
+        /// <param name="cancellationToken">The cancellation token for delivery.</param>
+        /// <returns>The acknowledgements returned through the outgoing pipeline.</returns>
+        public static async Task<ResourceResponse[]> SendActivitiesWithHandlerAsync(
+            ITurnContext turnContext, IActivity[] activities, SendActivitiesHandler handler,
+            CancellationToken cancellationToken = default)
+        {
+            AssertionHelpers.ThrowIfNull(turnContext, nameof(turnContext));
+            AssertionHelpers.ThrowIfNull(activities, nameof(activities));
+            AssertionHelpers.ThrowIfNull(handler, nameof(handler));
+            var previous = ActiveSend.Value;
+            ActiveSend.Value = new SendScope(activities, handler);
+            try
+            {
+                return await turnContext.SendActivitiesAsync(activities, cancellationToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                ActiveSend.Value = previous;
+            }
+        }
+
         /// <inheritdoc/>
         public Task<ResourceResponse[]> SendActivitiesAsync(IActivity[] activities, CancellationToken cancellationToken = default)
         {
@@ -212,6 +253,11 @@ namespace Microsoft.Agents.Builder
             var conversationReference = Activity.GetConversationReference();
 
             var bufferedActivities = new List<IActivity>(activities.Length);
+            var sentThroughAdapter = false;
+            var sendScope = ActiveSend.Value;
+            var sendHandler = sendScope != null && activities.Length == sendScope.Activities.Length &&
+                !activities.Where((activity, index) => !ReferenceEquals(activity, sendScope.Activities[index])).Any()
+                ? sendScope.Handler : null;
 
             for (var index = 0; index < activities.Length; index++)
             {
@@ -228,7 +274,17 @@ namespace Microsoft.Agents.Builder
             }
 
             // Send through the full callback pipeline
-            return SendActivitiesThroughCallbackPipeline();
+            return SendActivitiesAndTrackResponseAsync();
+
+            async Task<ResourceResponse[]> SendActivitiesAndTrackResponseAsync()
+            {
+                var responses = await SendActivitiesThroughCallbackPipeline().ConfigureAwait(false);
+                if (!sentThroughAdapter)
+                {
+                    TrackResponses(responses);
+                }
+                return responses;
+            }
 
             Task<ResourceResponse[]> SendActivitiesThroughCallbackPipeline(int nextCallbackIndex = 0)
             {
@@ -246,7 +302,19 @@ namespace Microsoft.Agents.Builder
                 // Send from the list which may have been manipulated via the event handlers.
                 // Note that 'responses' was captured from the root of the call, and will be
                 // returned to the original caller.
-                var responses = await Adapter.SendActivitiesAsync(this, [.. bufferedActivities], cancellationToken).ConfigureAwait(false);
+                var responses = sendHandler == null
+                    ? await SendToAdapterAsync().ConfigureAwait(false)
+                    : await sendHandler(this, bufferedActivities, SendToAdapterAsync).ConfigureAwait(false);
+                TrackResponses(responses);
+                sentThroughAdapter = true;
+                return responses;
+            }
+
+            Task<ResourceResponse[]> SendToAdapterAsync()
+                => Adapter.SendActivitiesAsync(this, [.. bufferedActivities], cancellationToken);
+
+            void TrackResponses(ResourceResponse[] responses)
+            {
                 var sentNonTraceActivity = false;
 
                 for (var index = 0; index < responses?.Length; index++)
@@ -262,8 +330,6 @@ namespace Microsoft.Agents.Builder
                 {
                     Responded = true;
                 }
-
-                return responses;
             }
         }
 

@@ -1,4 +1,5 @@
 using System;
+using System.Reflection;
 using Microsoft.Teams.Apps;
 using Microsoft.Teams.Apps.Clients;
 using Microsoft.Teams.Apps.Files;
@@ -14,6 +15,20 @@ namespace Microsoft.Agents.Extensions.MSTeams.Tests;
 [Trait("Category", "TeamsApiContract")]
 public sealed class TeamsApiContractTests
 {
+    [Fact]
+    public void PlanPublicSurface_RequiresResponseAttachmentForCreationAndTermination()
+    {
+#pragma warning disable ExperimentalTeamsPlan // Verify the intentionally limited public experimental surface.
+        Assert.Empty(typeof(TeamsPlan).GetConstructors(BindingFlags.Instance | BindingFlags.Public));
+        Assert.All(new[] { "CompleteAsync", "StopAsync", "ErrorAsync" }, name =>
+            Assert.DoesNotContain(typeof(TeamsPlan).GetMethods(BindingFlags.Instance | BindingFlags.Public),
+                method => method.Name == name));
+        Assert.Null(typeof(TeamsAgentExtension).GetMethod("CreatePlan", BindingFlags.Static | BindingFlags.Public));
+        Assert.Null(typeof(TeamsTurnContext).GetMethod("CreatePlan", BindingFlags.Instance | BindingFlags.Public));
+        Assert.Null(typeof(ITeamsTurnContext).GetMethod("CreatePlan"));
+#pragma warning restore ExperimentalTeamsPlan
+    }
+
     [Fact]
     public void CuratedTeamsApiTypesAndMembersRemainCompileTimeAvailable()
     {

@@ -126,6 +126,29 @@ sequenceDiagram
     end
 ```
 
+## Scoped Terminal Outgoing Handler
+
+`TurnContext.SendActivitiesWithHandlerAsync` supplies a general-purpose,
+per-batch terminal send handler for contexts that delegate to `TurnContext`.
+Normal `OnSendActivities` hooks still run first and may suppress delivery,
+replace activities, or append messages. Only after those hooks does the scoped
+handler see the actual batch and its matching adapter acknowledgements.
+Its `next` delegate preserves normal adapter delivery, including hosted
+response modes. Normal response bookkeeping also applies when the handler
+supplies transport itself.
+
+The scope is bound to the original source activities rather than an ambient
+channel or conversation. Nested sends of other activities, concurrent sends,
+and subsequent batches do not inherit it. No handler is retained in the turn's
+outgoing-hook list after the scoped call.
+
+This seam lets an extension restore its owned activity's saved addressing
+after a hook replaces that activity with a clone, and observe the actual
+delivered operation rather than pre-hook intent. An ordinary outgoing hook
+cannot guarantee terminal ordering relative to later application hooks.
+Channel-specific binding, transport selection, and acknowledgement policy
+remain in the extension; Builder contains no channel-specific behavior.
+
 ## Key Components
 
 | Component | Location |

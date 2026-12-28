@@ -1,4 +1,4 @@
-﻿// Copyright (c) Microsoft Corporation. All rights reserved.
+// Copyright (c) Microsoft Corporation. All rights reserved.
 // Licensed under the MIT License.
 
 using Microsoft.Agents.Core.Models;
@@ -148,7 +148,12 @@ namespace Microsoft.Agents.Builder
         /// Since the messages are sent on an interval, this call blocks while draining queued updates,
         /// up to <see cref="Microsoft.Agents.Builder.IStreamingResponse.EndStreamTimeout"/>,
         /// before attempting the final message. This wait is not the receiving channel's stream lifetime.
+        /// A writer implementing <see cref="Microsoft.Agents.Builder.IStreamingResponseLifecycle"/>
+        /// also honors the finalizer attached to the current sequence, even without streamed text.
+        /// A successful writer result is not proof of an attached feature's business completion:
+        /// the feature owns that policy and any separate acknowledgement.
         /// </remarks>
+        /// <param name="cancellationToken">Cancels final delivery; an attached policy may still perform non-success cleanup.</param>
         /// <returns>
         /// A Task representing the async operation. The result indicates the outcome of ending the stream,
         /// such as Success, AlreadyEnded, Timeout, or Error.
@@ -174,9 +179,10 @@ namespace Microsoft.Agents.Builder
 
         /// <summary>
         /// Reset an already used stream.  If the stream is still running, this will wait for completion.
+        /// Attached lifecycle policies run before the fresh sequence is prepared, and their registrations are cleared.
         /// </summary>
-        /// <param name="cancellationToken"></param>
-        /// <returns></returns>
+        /// <param name="cancellationToken">Cancels ending the current sequence before a fresh sequence is prepared.</param>
+        /// <returns>A task representing ending/reinitialization; the writer object is reused, not replaced.</returns>
         Task ResetAsync(CancellationToken cancellationToken = default);
 
         /// <summary>
