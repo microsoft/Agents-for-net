@@ -422,6 +422,81 @@ namespace Microsoft.Agents.Hosting.AspNetCore.Tests
             Assert.NotNull(conversationId);
         }
 
+        [Theory]
+        [InlineData(DeliveryModes.Stream, null)]
+        [InlineData(DeliveryModes.Stream, "caller-controlled")]
+        [InlineData(DeliveryModes.ExpectReplies, null)]
+        [InlineData(DeliveryModes.ExpectReplies, "caller-controlled")]
+        public async Task ProcessAsync_ConcurrentRequestsHaveIsolatedResponses(string deliveryMode, string suppliedRequestId)
+        {
+            var started = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var finishTurn = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var requestIds = new ConcurrentDictionary<string, string>();
+            var turnsStarted = 0;
+            var agent = new Mock<IAgent>();
+            agent.Setup(value => value.OnTurnAsync(It.IsAny<ITurnContext>(), It.IsAny<CancellationToken>()))
+                .Returns<ITurnContext, CancellationToken>(async (turn, token) =>
+                {
+                    requestIds[turn.Activity.Text] = turn.Activity.RequestId;
+                    if (Interlocked.Increment(ref turnsStarted) == 2)
+                    {
+                        started.TrySetResult(true);
+                    }
+
+                    await finishTurn.Task;
+                    await turn.SendActivityAsync(new Activity(ActivityTypes.Typing)
+                    {
+                        RelatesTo = turn.Activity.GetConversationReference()
+                    }, token);
+                    await turn.SendActivityAsync($"{turn.Activity.Text}-only", cancellationToken: token);
+                });
+            var record = UseRecord(_ => agent.Object);
+            var contexts = new[] { "caller-a", "caller-b" }.Select(caller =>
+            {
+                var activity = CreateMessageActivity(deliveryMode, conversationId: caller, text: caller);
+                var context = CreateHttpContext(activity, AgentClaims.CreateIdentity(caller));
+                context.TraceIdentifier = "shared-trace-id";
+                if (suppliedRequestId != null)
+                {
+                    var json = ProtocolJsonSerializer.ToJson(activity);
+                    json = json.Insert(1, $"\"requestId\":\"{suppliedRequestId}\",");
+                    context.Request.Body = new MemoryStream(Encoding.UTF8.GetBytes(json));
+                }
+
+                return context;
+            }).ToArray();
+            var requests = contexts.Select(context =>
+                record.Adapter.ProcessAsync(context.Request, context.Response, record.Agent)).ToArray();
+
+            try
+            {
+                await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                Assert.NotEqual(requestIds["caller-a"], requestIds["caller-b"]);
+                Assert.All(requestIds.Values, id =>
+                {
+                    Assert.False(string.IsNullOrEmpty(id));
+                    Assert.NotEqual("shared-trace-id", id);
+                    Assert.NotEqual(suppliedRequestId, id);
+                });
+            }
+            finally
+            {
+                finishTurn.TrySetResult(true);
+                await Task.WhenAll(requests).WaitAsync(TimeSpan.FromSeconds(10));
+            }
+
+            for (var i = 0; i < contexts.Length; i++)
+            {
+                contexts[i].Response.Body.Position = 0;
+                var body = await new StreamReader(contexts[i].Response.Body).ReadToEndAsync();
+                Assert.Equal(StatusCodes.Status200OK, contexts[i].Response.StatusCode);
+                Assert.Contains(i == 0 ? "caller-a-only" : "caller-b-only", body);
+                Assert.DoesNotContain(i == 0 ? "caller-b-only" : "caller-a-only", body);
+                Assert.DoesNotContain("requestId", body, StringComparison.OrdinalIgnoreCase);
+                Assert.All(requestIds.Values, id => Assert.DoesNotContain(id, body));
+            }
+        }
+
         [Fact]
         public async Task ProcessAsync_ExpectRepliesWithContinueConversation()
         {
@@ -823,10 +898,12 @@ namespace Microsoft.Agents.Hosting.AspNetCore.Tests
         {
             var started = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var finishTurn = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            string requestId = null;
             var agent = new Mock<IAgent>();
             agent.Setup(value => value.OnTurnAsync(It.IsAny<ITurnContext>(), It.IsAny<CancellationToken>()))
-                .Returns<ITurnContext, CancellationToken>(async (_, token) =>
+                .Returns<ITurnContext, CancellationToken>(async (turn, token) =>
                 {
+                    requestId = turn.Activity.RequestId;
                     started.SetResult(true);
                     await finishTurn.Task;
                     if (cancelTurn)
@@ -852,7 +929,7 @@ namespace Microsoft.Agents.Hosting.AspNetCore.Tests
             try
             {
                 await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
-                Assert.True(entries.TryGetValue(context.TraceIdentifier, out channelInfo));
+                Assert.True(entries.TryGetValue(requestId, out channelInfo));
                 cancellation.Cancel();
                 await request.WaitAsync(TimeSpan.FromSeconds(10));
                 Assert.NotEqual(StatusCodes.Status500InternalServerError, context.Response.StatusCode);

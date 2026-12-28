@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.Agents.Core.Models;
 using Microsoft.Agents.Core.Serialization;
 using Xunit;
@@ -45,6 +46,31 @@ namespace Microsoft.Agents.Model.Tests
             Assert.Equal("corr-9", trigger.CorrelationId);
             Assert.NotNull(trigger.Parameters);
             Assert.Equal(2, trigger.Parameters.Count);
+        }
+
+        [Fact]
+        public void CustomActivityType_IgnoresOnlyUnconditionalJsonIgnoreOnRead()
+        {
+            using var _ = Register(typeof(IgnoredPropertiesActivity));
+            var json = """
+                {
+                  "type": "x-ignored-properties",
+                  "@secret": { "nested": [1, 2] },
+                  "neverIgnored": "read-never",
+                  "ignoreWhenNull": "read-null",
+                  "ignoreWhenDefault": "read-default",
+                  "text": "after-ignored-value"
+                }
+                """;
+
+            var activity = Assert.IsType<IgnoredPropertiesActivity>(ProtocolJsonSerializer.ToObject<Activity>(json));
+
+            Assert.Null(activity.Secret);
+            Assert.DoesNotContain("@secret", activity.Properties.Keys);
+            Assert.Equal("read-never", activity.NeverIgnored);
+            Assert.Equal("read-null", activity.IgnoreWhenNull);
+            Assert.Equal("read-default", activity.IgnoreWhenDefault);
+            Assert.Equal("after-ignored-value", activity.Text);
         }
 
         [Fact]
@@ -371,6 +397,23 @@ namespace Microsoft.Agents.Model.Tests
         private sealed class Cleanup : IDisposable
         {
             public void Dispose() => ProtocolJsonSerializer.ClearActivityTypeRegistrations();
+        }
+
+        [ActivityType("x-ignored-properties")]
+        private class IgnoredPropertiesActivity : Activity
+        {
+            [JsonIgnore]
+            [JsonPropertyName("@secret")]
+            public string Secret { get; set; }
+
+            [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
+            public string NeverIgnored { get; set; }
+
+            [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+            public string IgnoreWhenNull { get; set; }
+
+            [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+            public string IgnoreWhenDefault { get; set; }
         }
 
         [ActivityType("x-workflowTrigger")]

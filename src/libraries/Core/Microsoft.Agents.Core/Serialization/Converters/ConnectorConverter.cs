@@ -45,6 +45,12 @@ namespace Microsoft.Agents.Core.Serialization.Converters
 
                     if (propertyMetadataMap.TryGetValue(propertyName, out var entry))
                     {
+                        if (entry.IsIgnored)
+                        {
+                            reader.Skip();
+                            continue;
+                        }
+
                         ReadProperty(ref reader, (T)value, propertyName, options, entry.Property);
                     }
                     else

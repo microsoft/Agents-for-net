@@ -197,7 +197,7 @@ namespace Microsoft.Agents.Hosting.AspNetCore
                     httpResponse.StatusCode = (int)HttpStatusCode.BadRequest;
                     return;
                 }
-                activity.RequestId ??= httpRequest.HttpContext.TraceIdentifier ?? Guid.NewGuid().ToString();
+                activity.RequestId = Guid.NewGuid().ToString();
                 telemetryScope.Share(activity);
 
                 using var loggerScope = Logger.BeginScope(new Dictionary<string, object>
