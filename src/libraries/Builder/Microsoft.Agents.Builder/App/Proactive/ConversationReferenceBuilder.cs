@@ -3,6 +3,8 @@
 
 using Microsoft.Agents.Core;
 using Microsoft.Agents.Core.Models;
+using System;
+using System.Text.RegularExpressions;
 
 namespace Microsoft.Agents.Builder.App.Proactive
 {
@@ -160,10 +162,17 @@ namespace Microsoft.Agents.Builder.App.Proactive
 
         public static string ServiceUrlForChannel(ChannelId channelId)
         {
-            return channelId.Channel switch
+            var channel = channelId?.Channel;
+            if (string.IsNullOrEmpty(channel) || channel.Length > 63 ||
+                !Regex.IsMatch(channel, @"\A[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\z"))
+            {
+                throw new ArgumentException("The channel must be a single ASCII DNS label to derive a service URL.", nameof(channelId));
+            }
+
+            return channel switch
             {
                 Channels.Msteams => "https://smba.trafficmanager.net/teams/",
-                _ => $"https://{channelId.Channel}.botframework.com/"
+                _ => $"https://{channel}.botframework.com/"
             };
         }
 

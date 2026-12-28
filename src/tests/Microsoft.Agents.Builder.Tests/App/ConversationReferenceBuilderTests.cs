@@ -291,6 +291,66 @@ namespace Microsoft.Agents.Builder.Tests.App
             Assert.NotNull(reference.ServiceUrl);
         }
 
+        [Theory]
+        [InlineData("example.invalid/")]
+        [InlineData("example.invalid?")]
+        [InlineData("example.invalid#")]
+        [InlineData("127.0.0.1?")]
+        [InlineData("user@example.invalid/")]
+        [InlineData("example.invalid\\")]
+        [InlineData("example%2finvalid")]
+        [InlineData("example.invalid")]
+        [InlineData("webchat\n")]
+        [InlineData("webchat\r\n")]
+        [InlineData("web chat")]
+        [InlineData("webchat\u0000")]
+        [InlineData("webchat\u3002")]
+        [InlineData("\u00e9xample")]
+        [InlineData("-webchat")]
+        [InlineData("webchat-")]
+        [InlineData("web_chat")]
+        [InlineData("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")]
+        public void Build_WithInvalidParentChannel_RejectsServiceUrlSynthesis(string channel)
+        {
+            var builder = ConversationReferenceBuilder.Create(new ChannelId(channel), "conversation-id");
+
+            var exception = Assert.Throws<ArgumentException>(() => builder.Build());
+
+            Assert.Equal("channelId", exception.ParamName);
+        }
+
+        [Theory]
+        [InlineData(null)]
+        [InlineData("")]
+        public void ServiceUrlForChannel_WithMissingParentChannel_ThrowsArgumentException(string channel)
+        {
+            Assert.Throws<ArgumentException>(() => ConversationReferenceBuilder.ServiceUrlForChannel(new ChannelId(channel)));
+        }
+
+        [Theory]
+        [InlineData("webchat:subchannel", "https://webchat.botframework.com/")]
+        [InlineData("msteams:subchannel", "https://smba.trafficmanager.net/teams/")]
+        [InlineData("custom-channel:sub/channel?#", "https://custom-channel.botframework.com/")]
+        [InlineData("Custom-123", "https://Custom-123.botframework.com/")]
+        [InlineData("a", "https://a.botframework.com/")]
+        [InlineData("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.botframework.com/")]
+        public void Build_WithValidParentChannel_PreservesServiceUrl(string channel, string expectedUrl)
+        {
+            var reference = ConversationReferenceBuilder.Create(new ChannelId(channel), "conversation-id").Build();
+
+            Assert.Equal(expectedUrl, reference.ServiceUrl);
+        }
+
+        [Fact]
+        public void Build_WithCustomChannelAndExplicitServiceUrl_PreservesServiceUrl()
+        {
+            var reference = ConversationReferenceBuilder.Create(new ChannelId("custom_channel"), "conversation-id")
+                .WithServiceUrl("https://custom.example.invalid/")
+                .Build();
+
+            Assert.Equal("https://custom.example.invalid/", reference.ServiceUrl);
+        }
+
         [Fact]
         public void Build_WithoutSettingUser_CreatesDefaultUser()
         {
