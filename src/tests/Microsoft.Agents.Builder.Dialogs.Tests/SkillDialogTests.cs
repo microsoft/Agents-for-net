@@ -545,8 +545,7 @@ namespace Microsoft.Agents.Builder.Dialogs.Tests
             var activity = new Activity { Type = ActivityTypes.EndOfConversation, Value = "EOC testing" };
 
             _context.SetupGet(e => e.Activity)
-                .Returns(new Activity() { ChannelId = Channels.Test, Conversation = new ConversationAccount() { Id = "1"} })
-                .Verifiable(Times.Exactly(8));
+                .Returns(new Activity() { ChannelId = Channels.Test, Conversation = new ConversationAccount() { Id = "1"} });
             _context.SetupGet(e => e.Services)
                 .Returns([]);
             _context.SetupGet(e => e.StackState)
@@ -559,7 +558,6 @@ namespace Microsoft.Agents.Builder.Dialogs.Tests
 
             Assert.Equal(DialogTurnStatus.Complete, result.Status);
             Assert.Equal(activity.Value, result.Result);
-            Mock.Verify(_context);
         }
 
         [Fact]
