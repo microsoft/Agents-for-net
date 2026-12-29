@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
   "package": "Microsoft.Teams.Apps",
-  "declaredVersion": "2.2.0",
+  "declaredVersion": "2.3.0",
   "sourceRoot": "src/libraries/Extensions/Microsoft.Agents.Extensions.MSTeams",
   "sourceReview": {
     "outcome": "no-usage-metadata-change",
-    "reason": "TeamsAgentExtension constructor remarks only correct the generated property name; no Microsoft.Teams.Apps usage or capability mapping changes are required."
+    "reason": "Upgrade Microsoft.Teams.Apps and Microsoft.Teams.Cards to 2.3.0. File authentication remains in the shared Builder downloader and the general-purpose authentication capability; no new Teams package API usage or capability mapping is introduced."
   },
   "compatibilityReviews": [
     {

@@ -18,6 +18,26 @@ namespace Microsoft.Agents.Builder.Tests.App
 {
     public class AttachmentDownloaderTests
     {
+        [Theory]
+        [InlineData(false, "https://files.contoso.com/doc.txt")]
+        [InlineData(true, "https://files.contoso.com/doc.txt")]
+        [InlineData(false, "https://files.contoso.com/doc.txt?other=tempauth")]
+        [InlineData(true, "https://files.contoso.com/doc.txt?other=tempauth")]
+        public async Task M365DownloadFilesAsync_NoFileTokenOrTemporaryAuthorization_DoesNotSendRequest(
+            bool useAnonymous, string downloadUrl)
+        {
+            var handler = new RecordingHandler();
+            var downloader = CreateM365Downloader(
+                handler, new Mock<Microsoft.Agents.Authentication.IConnections>().Object,
+                validationEnabled: true, useAnonymous: useAnonymous);
+            var context = CreateContext(null, Channels.Msteams, new { downloadUrl });
+
+            var result = await downloader.DownloadFilesAsync(context, null, CancellationToken.None);
+
+            Assert.Empty(result);
+            Assert.Empty(handler.RequestUris);
+        }
+
         [Fact]
         public async Task DownloadFilesAsync_DisallowedHost_SkipsAttachment_NoOutboundRequest()
         {
@@ -359,7 +379,7 @@ namespace Microsoft.Agents.Builder.Tests.App
             var context = CreateContext(
                 "https://files.contoso.com/doc.txt",
                 Channels.Msteams,
-                new { downloadUrl = "https://files.contoso.com/doc.txt" });
+                new { downloadUrl = "https://files.contoso.com/doc.txt?tempauth=signed" });
 
             var result = await downloader.DownloadFilesAsync(context, null, CancellationToken.None);
 
@@ -491,7 +511,7 @@ namespace Microsoft.Agents.Builder.Tests.App
                 new Attachment
                 {
                     ContentType = "application/octet-stream",
-                    Content = new { downloadUrl = "https://files.contoso.com/signed-first.txt" }
+                    Content = new { downloadUrl = "https://files.contoso.com/signed-first.txt?tempauth=signed" }
                 },
                 new Attachment
                 {
@@ -502,7 +522,7 @@ namespace Microsoft.Agents.Builder.Tests.App
                 {
                     ContentType = "application/octet-stream",
                     ContentUrl = "https://files.contoso.com/view/signed-last.txt",
-                    Content = new { downloadUrl = "https://files.contoso.com/signed-last.txt" }
+                    Content = new { downloadUrl = "https://files.contoso.com/signed-last.txt?tempauth=signed" }
                 },
                 new Attachment
                 {
@@ -532,12 +552,12 @@ namespace Microsoft.Agents.Builder.Tests.App
             var downloader = CreateM365Downloader(handler, connections.Object, validationEnabled);
             var context = CreateContext(
                 "https://files.contoso.com/authenticated.txt", Channels.Msteams,
-                new { downloadUrl = "https://files.contoso.com/expired.txt" });
+                new { downloadUrl = "https://files.contoso.com/expired.txt?tempauth=expired" });
 
             var result = await downloader.DownloadFilesAsync(context, null, CancellationToken.None);
 
             Assert.Empty(result);
-            Assert.Equal(new[] { "https://files.contoso.com/expired.txt" }, handler.RequestUris);
+            Assert.Equal(new[] { "https://files.contoso.com/expired.txt?tempauth=expired" }, handler.RequestUris);
             Assert.Null(Assert.Single(handler.AuthorizationHeaders));
             connections.VerifyNoOtherCalls();
         }
@@ -599,10 +619,11 @@ namespace Microsoft.Agents.Builder.Tests.App
                 return client;
             });
             var connections = new Mock<Microsoft.Agents.Authentication.IConnections>(MockBehavior.Strict);
-            var downloader = new M365AttachmentDownloader(connections.Object, factory.Object);
+            var downloader = new M365AttachmentDownloader(
+                connections.Object, factory.Object, null, null, PublicAddressResolver(), new HttpClient(handler));
             var context = CreateContext(
                 "https://files.contoso.com/view/doc.txt", Channels.Msteams,
-                new { downloadUrl = "https://files.contoso.com/doc.txt" });
+                new { downloadUrl = "https://files.contoso.com/doc.txt?tempauth=signed" });
 
             var result = await downloader.DownloadFilesAsync(context, null, CancellationToken.None);
 
@@ -619,12 +640,12 @@ namespace Microsoft.Agents.Builder.Tests.App
             var downloader = CreateM365Downloader(handler, connections.Object, validationEnabled: true);
             var context = CreateContext(
                 null, Channels.M365Copilot,
-                """{"downloadUrl":"https://files.contoso.com/doc.txt"}""");
+                """{"downloadUrl":"https://files.contoso.com/doc.txt?tempauth=signed"}""");
 
             var result = await downloader.DownloadFilesAsync(context, null, CancellationToken.None);
 
             Assert.Equal("file-bytes", Assert.Single(result).Content.ToString());
-            Assert.Equal(new[] { "https://files.contoso.com/doc.txt" }, handler.RequestUris);
+            Assert.Equal(new[] { "https://files.contoso.com/doc.txt?tempauth=signed" }, handler.RequestUris);
             Assert.Null(Assert.Single(handler.AuthorizationHeaders));
             connections.VerifyNoOtherCalls();
         }
@@ -669,7 +690,7 @@ namespace Microsoft.Agents.Builder.Tests.App
             var context = CreateContext(
                 signedUpload ? null : "https://files.contoso.com/doc.txt",
                 Channels.Msteams,
-                signedUpload ? new { downloadUrl = "https://files.contoso.com/doc.txt" } : null);
+                signedUpload ? new { downloadUrl = "https://files.contoso.com/doc.txt?tempauth=signed" } : null);
             if (signedUpload)
             {
                 context.Activity.Attachments[0].ContentType = "application/vnd.microsoft.teams.file.download.info";
@@ -705,7 +726,7 @@ namespace Microsoft.Agents.Builder.Tests.App
             var context = CreateContext(
                 "https://files.contoso.com/doc.txt",
                 Channels.Msteams,
-                new { downloadUrl = "https://files.contoso.com/doc.txt" });
+                new { downloadUrl = "https://files.contoso.com/doc.txt?tempauth=signed" });
 
             var result = await downloader.DownloadFilesAsync(context, null, CancellationToken.None);
 
@@ -773,7 +794,8 @@ namespace Microsoft.Agents.Builder.Tests.App
             bool validationEnabled,
             bool useAnonymous = false,
             M365AttachmentDownloaderOptions options = null,
-            IOutboundHostValidator hostValidator = null)
+            IOutboundHostValidator hostValidator = null,
+            Microsoft.Extensions.Logging.ILogger<M365AttachmentDownloader> logger = null)
         {
             return new M365AttachmentDownloader(
                 connections,
@@ -785,7 +807,8 @@ namespace Microsoft.Agents.Builder.Tests.App
                     Hosts = ["contoso.com"]
                 }),
                 PublicAddressResolver(),
-                new HttpClient(handler, disposeHandler: false));
+                new HttpClient(handler, disposeHandler: false),
+                logger);
         }
 
         private static AttachmentDownloader CreateValidatedDownloader(

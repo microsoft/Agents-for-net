@@ -29,6 +29,70 @@ namespace Microsoft.Agents.Builder.Tests.App
         private const string GraphUrl = "https://graph.microsoft.com/v1.0/shares/" + SharingToken + "/driveItem/content";
 
         [Theory]
+        [InlineData(RoleTypes.AgenticUser, "https://files.contoso.com/signed.pdf?tempauth=signed")]
+        [InlineData(RoleTypes.Agent, "https://files.contoso.com/signed.pdf?tempauth=signed")]
+        [InlineData(null, "https://files.contoso.com/signed.pdf?tempauth=signed")]
+        [InlineData(RoleTypes.AgenticUser, null)]
+        public async Task DownloadFilesAsync_AgenticUserWithDownloadUrl_StillReadsThroughGraph(string role, string downloadUrl)
+        {
+            var handler = new RecordingHandler();
+            var scenario = CreateScenario(handler);
+            scenario.Context.Activity.Recipient.Role = role;
+            scenario.Context.Activity.Attachments[0].Content = new
+            {
+                downloadUrl
+            };
+
+            var files = await DownloadAsync(scenario.Downloader, scenario.Context);
+
+            Assert.Single(files);
+            Assert.Equal(new[] { GraphUrl }, handler.RequestUris);
+            Assert.Equal(new[] { "Bearer graph-user-token" }, handler.AuthorizationHeaders);
+        }
+
+        [Theory]
+        [InlineData(null, "agentic-user", null)]
+        [InlineData("instance", null, RoleTypes.AgenticUser)]
+        [InlineData(null, "agentic-user", RoleTypes.AgenticUser)]
+        public async Task DownloadFilesAsync_IncompleteAgenticUserWithDownloadUrl_NeverReadsAsBot(
+            string instanceId, string userId, string role)
+        {
+            var handler = new RecordingHandler();
+            var scenario = CreateScenario(handler);
+            scenario.Context.Activity.Recipient.AgenticAppId = instanceId;
+            scenario.Context.Activity.Recipient.AgenticUserId = userId;
+            scenario.Context.Activity.Recipient.Role = role;
+            scenario.Context.Activity.Attachments[0].Content = new
+            {
+                downloadUrl = "https://files.contoso.com/signed.pdf?tempauth=signed"
+            };
+
+            var files = await DownloadAsync(scenario.Downloader, scenario.Context);
+
+            Assert.Empty(files);
+            Assert.Empty(handler.RequestUris);
+            scenario.Connections.VerifyNoOtherCalls();
+        }
+
+        [Fact]
+        public async Task DownloadFilesAsync_AgenticUserWithoutSharingUrl_DoesNotUseDownloadUrl()
+        {
+            var handler = new RecordingHandler();
+            var scenario = CreateScenario(handler);
+            scenario.Context.Activity.Attachments[0].ContentUrl = null;
+            scenario.Context.Activity.Attachments[0].Content = new
+            {
+                downloadUrl = "https://files.contoso.com/signed.pdf?tempauth=signed"
+            };
+
+            var files = await DownloadAsync(scenario.Downloader, scenario.Context);
+
+            Assert.Empty(files);
+            Assert.Empty(handler.RequestUris);
+            scenario.Connections.VerifyNoOtherCalls();
+        }
+
+        [Theory]
         [InlineData("personal", Channels.Msteams)]
         [InlineData("groupChat", Channels.Msteams)]
         [InlineData("channel", Channels.Msteams)]
@@ -78,7 +142,7 @@ namespace Microsoft.Agents.Builder.Tests.App
         }
 
         [Fact]
-        public async Task DownloadFilesAsync_MixedRoutes_KeepGraphSignedAndBotCredentialsSeparate()
+        public async Task DownloadFilesAsync_MixedRoutes_KeepGraphAndConnectorCredentialsSeparate()
         {
             var handler = new RecordingHandler();
             var scenario = CreateScenario(handler);
@@ -99,7 +163,8 @@ namespace Microsoft.Agents.Builder.Tests.App
                 new Attachment
                 {
                     ContentType = FileDownloadInfo, Name = "signed.pdf",
-                    Content = new { downloadUrl = "https://files.contoso.com/signed.pdf" }
+                    ContentUrl = SharingUrl,
+                    Content = new { downloadUrl = "https://files.contoso.com/signed.pdf?tempauth=signed" }
                 },
                 new Attachment
                 {
@@ -117,7 +182,7 @@ namespace Microsoft.Agents.Builder.Tests.App
 
             Assert.Equal(5, files.Count);
             Assert.Equal(
-                new[] { "Bearer graph-user-token", null, "Bearer image-token", "Bearer direct-token", "Bearer graph-user-token" },
+                new[] { "Bearer graph-user-token", "Bearer graph-user-token", "Bearer image-token", "Bearer direct-token", "Bearer graph-user-token" },
                 handler.AuthorizationHeaders);
             scenario.Agentic.Verify(value => value.GetAgenticUserTokenAsync(
                 It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<IList<string>>(),
@@ -135,6 +200,8 @@ namespace Microsoft.Agents.Builder.Tests.App
             var handler = new RecordingHandler();
             var scenario = CreateScenario(handler);
             scenario.Context.Activity.Recipient.Role = role;
+            scenario.Context.Activity.Recipient.AgenticUserId = role == RoleTypes.AgenticUser ? "agentic-user" : null;
+            scenario.Context.Activity.Recipient.AgenticAppId = role == RoleTypes.Agent ? null : "instance";
             scenario.Context.Activity.Conversation.ConversationType = scope;
 
             var files = await DownloadAsync(scenario.Downloader, scenario.Context);
@@ -168,7 +235,6 @@ namespace Microsoft.Agents.Builder.Tests.App
         [InlineData("null")]
         [InlineData("[]")]
         [InlineData("{bad JSON")]
-        [InlineData("""{"downloadUrl":null}""")]
         public async Task DownloadFilesAsync_MalformedFileMetadata_IsNotReinterpretedAsGraph(string content)
         {
             var handler = new RecordingHandler();
@@ -214,18 +280,42 @@ namespace Microsoft.Agents.Builder.Tests.App
         }
 
         [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task DownloadFilesAsync_UnauthenticatedAgenticUser_DoesNotResolveCredentials(bool hasDownloadUrl)
+        {
+            var handler = new RecordingHandler();
+            var scenario = CreateScenario(handler);
+            scenario.Context.Identity = new ClaimsIdentity();
+            if (hasDownloadUrl)
+            {
+                scenario.Context.Activity.Attachments[0].Content = new
+                {
+                    downloadUrl = "https://files.contoso.com/signed.pdf?tempauth=signed"
+                };
+            }
+
+            var files = await DownloadAsync(scenario.Downloader, scenario.Context);
+
+            Assert.Empty(files);
+            Assert.Empty(handler.RequestUris);
+            scenario.Connections.VerifyNoOtherCalls();
+        }
+
+        [Theory]
         [InlineData(HttpStatusCode.Unauthorized)]
         [InlineData(HttpStatusCode.Forbidden)]
         public async Task DownloadFilesAsync_SignedUrlFailure_NeverFallsBackToGraph(HttpStatusCode status)
         {
             var handler = new RecordingHandler((_, _) => new HttpResponseMessage(status));
-            var scenario = CreateScenario(handler);
-            scenario.Context.Activity.Attachments[0].Content = new { downloadUrl = "https://files.contoso.com/expired.pdf" };
+            var scenario = CreateScenario(handler, new M365AttachmentDownloaderOptions { UseAnonymous = true });
+            scenario.Context.Activity.Recipient = new ChannelAccount { Role = RoleTypes.Agent };
+            scenario.Context.Activity.Attachments[0].Content = new { downloadUrl = "https://files.contoso.com/expired.pdf?tempauth=expired" };
 
             var files = await DownloadAsync(scenario.Downloader, scenario.Context);
 
             Assert.Empty(files);
-            Assert.Equal(new[] { "https://files.contoso.com/expired.pdf" }, handler.RequestUris);
+            Assert.Equal(new[] { "https://files.contoso.com/expired.pdf?tempauth=expired" }, handler.RequestUris);
             Assert.Null(Assert.Single(handler.AuthorizationHeaders));
             scenario.Connections.VerifyNoOtherCalls();
         }
@@ -365,6 +455,10 @@ namespace Microsoft.Agents.Builder.Tests.App
             scenario.Agentic.Setup(value => value.GetAgenticUserTokenAsync(
                 It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<IList<string>>(),
                 It.IsAny<CancellationToken>())).ThrowsAsync(new InvalidOperationException("credential unavailable"));
+            scenario.Context.Activity.Attachments[0].Content = new
+            {
+                downloadUrl = "https://files.contoso.com/signed.pdf?tempauth=signed"
+            };
 
             var files = await DownloadAsync(scenario.Downloader, scenario.Context);
 
@@ -402,6 +496,7 @@ namespace Microsoft.Agents.Builder.Tests.App
                 bool validationEnabled = true, IOutboundHostValidator hostValidator = null)
         {
             var provider = new Mock<IAccessTokenProvider>(MockBehavior.Strict);
+            provider.SetupGet(value => value.ConnectionSettings).Returns((ImmutableConnectionSettings)null);
             var agentic = provider.As<IAgenticTokenProvider>();
             agentic.Setup(value => value.GetAgenticUserTokenAsync(
                 "tenant", "instance", "agentic-user", It.IsAny<IList<string>>(), It.IsAny<CancellationToken>()))
@@ -423,7 +518,7 @@ namespace Microsoft.Agents.Builder.Tests.App
                 },
                 Conversation = new ConversationAccount { ConversationType = "personal" },
                 Attachments = [SharedFile()]
-            }, new ClaimsIdentity());
+            }, AgentClaims.CreateIdentity("11111111-1111-1111-1111-111111111111"));
             return (AttachmentDownloaderTests.CreateM365Downloader(
                 handler, connections.Object, validationEnabled, options: options, hostValidator: hostValidator),
                 context, connections, provider, agentic);

@@ -2,6 +2,8 @@
 // Licensed under the MIT License.
 
 using Microsoft.Agents.Authentication;
+using Microsoft.Agents.Builder.Errors;
+using Microsoft.Agents.Builder.Properties;
 using Microsoft.Agents.Builder.State;
 using Microsoft.Agents.Connector;
 using Microsoft.Agents.Core;
@@ -12,7 +14,6 @@ using Microsoft.Extensions.Logging.Abstractions;
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Text;
@@ -23,15 +24,18 @@ using System.Threading.Tasks;
 namespace Microsoft.Agents.Builder.App
 {
     /// <summary>
-    /// Downloads attachments from M365/Teams using pre-authorized URLs or the configured token provider.
+    /// Downloads attachments from M365/Teams using the configured token provider.
     /// </summary>
     /// <remarks>
-    /// An HTTPS <c>content.downloadUrl</c> is used without a bearer token, even when <c>ContentUrl</c> is absent.
-    /// Invalid pre-authorized URLs and unsuccessful HTTP responses are skipped without falling back to another URL or identity.
-    /// The token provider is resolved only for authenticated <c>ContentUrl</c> downloads.
+    /// Agentic-user files use Graph, even when <c>content.downloadUrl</c> is present.
+    /// Other HTTPS download URLs are supported in personal conversations and use a tenant-specific
+    /// SharePoint app-only token for the bot or agentic app instance.
+    /// Traditional bot tokens require a non-secret credential.
+    /// Anonymous fallback is allowed only when token acquisition fails and the URL contains a <c>tempauth</c> query parameter.
+    /// Invalid URLs and unsuccessful HTTP responses are skipped without falling back to another URL or identity.
     /// Teams inline images use the current turn's connector credential and do not require an AgentExtension.
     /// </remarks>
-    public class M365AttachmentDownloader : IInputFileDownloader
+    public partial class M365AttachmentDownloader : IInputFileDownloader
     {
         private const string FileDownloadInfoContentType = "application/vnd.microsoft.teams.file.download.info";
         private readonly M365AttachmentDownloaderOptions _options;
@@ -133,27 +137,26 @@ namespace Microsoft.Agents.Builder.App
             ITurnContext turnContext, Attachment attachment, Func<Task<string>> getAccessToken,
             Func<Uri, Task<string>> getGraphAccessToken, CancellationToken cancellationToken)
         {
-            bool preAuthorized = TryGetPreAuthorizedDownloadUrl(attachment, out string downloadUrl, out JsonElement metadata);
-            if (!preAuthorized && turnContext.Activity.ChannelId == Channels.Msteams
+            bool hasDownloadUrl = TryGetDownloadUrl(attachment, out string downloadUrl, out JsonElement metadata);
+            if (!hasDownloadUrl && turnContext.Activity.ChannelId == Channels.Msteams
                 && M365InlineImage.GetAttachmentId(attachment, out var imageUri) is string imageId)
             {
                 return await DownloadInlineImageAsync(
                     turnContext, attachment, imageUri, imageId, cancellationToken).ConfigureAwait(false);
             }
 
-            if (!preAuthorized && string.Equals(attachment.ContentType, FileDownloadInfoContentType, StringComparison.OrdinalIgnoreCase))
+            if ((hasDownloadUrl && GetFileActor(turnContext.Activity.Recipient) == FileActor.AgenticUser)
+                || (!hasDownloadUrl && string.Equals(attachment.ContentType, FileDownloadInfoContentType, StringComparison.OrdinalIgnoreCase)))
             {
                 return await DownloadSharedFileAsync(
                     turnContext, attachment, metadata, getGraphAccessToken, cancellationToken).ConfigureAwait(false);
             }
 
             Uri downloadUri = null;
-            if (preAuthorized)
+            if (hasDownloadUrl)
             {
-                if (!Uri.TryCreate(downloadUrl, UriKind.Absolute, out downloadUri) || downloadUri.Scheme != Uri.UriSchemeHttps)
-                {
-                    return null;
-                }
+                return await DownloadFileUrlAsync(
+                    turnContext, attachment, downloadUrl, metadata, cancellationToken).ConfigureAwait(false);
             }
             else if (attachment.ContentUrl != null &&
                 (attachment.ContentUrl.StartsWith("https://") || attachment.ContentUrl.StartsWith("http://localhost")))
@@ -161,7 +164,7 @@ namespace Microsoft.Agents.Builder.App
                 downloadUri = new Uri(attachment.ContentUrl);
             }
 
-            string accessToken = downloadUri != null && !preAuthorized
+            string accessToken = downloadUri != null
                 ? await getAccessToken().ConfigureAwait(false)
                 : null;
             AuthenticationHeaderValue authorization = string.IsNullOrEmpty(accessToken)
@@ -170,6 +173,214 @@ namespace Microsoft.Agents.Builder.App
             return await DownloadFileAsync(
                 attachment, downloadUri, authorization, requireHttps: false, retainAuthorizationOnSameOriginRedirects: false,
                 cancellationToken).ConfigureAwait(false);
+        }
+
+        private async Task<InputFile?> DownloadFileUrlAsync(
+            ITurnContext turnContext, Attachment attachment, string downloadUrl,
+            JsonElement metadata, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            string scope = turnContext.Activity.Conversation?.ConversationType ?? "personal";
+            if (scope != "personal")
+            {
+                LogUnsupportedFileScope(scope);
+                return null;
+            }
+
+            if (!Uri.TryCreate(downloadUrl, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps
+                || !await _redirectHttpClient.IsAllowedAsync(uri, cancellationToken).ConfigureAwait(false))
+            {
+                return null;
+            }
+
+            var recipient = turnContext.Activity.Recipient;
+            FileActor actor = GetFileActor(recipient);
+            bool agenticInstance = actor == FileActor.AgenticAppInstance;
+            string token = null;
+            string tokenFailure = actor == FileActor.Bot
+                ? Resources.FileSharePointNoCredential : Resources.FileSharePointAgenticNoCredential;
+            try
+            {
+                if (_options.UseAnonymous || AgentClaims.AllowAnonymous(turnContext.Identity))
+                {
+                    throw new InvalidOperationException("No authenticated bot identity is available.");
+                }
+
+                if (actor == FileActor.UnknownAgentic
+                    || (agenticInstance && string.IsNullOrWhiteSpace(recipient.AgenticAppId)))
+                {
+                    throw new InvalidOperationException("The agentic app instance identity is incomplete.");
+                }
+
+                IAccessTokenProvider provider;
+                if (!string.IsNullOrEmpty(_options.TokenProviderName))
+                {
+                    if (!_connections.TryGetConnection(_options.TokenProviderName, out provider))
+                    {
+                        throw new InvalidOperationException("The selected file connection is unavailable.");
+                    }
+                }
+                else
+                {
+                    provider = agenticInstance ? GetAgenticFileTokenProvider(turnContext)
+                        : _connections.GetTokenProvider(turnContext.Identity, turnContext.Activity);
+                }
+
+                string botId = AgentClaims.GetIncomingAudienceClaim(turnContext.Identity);
+                var tenantProvider = provider as ITenantAccessTokenProvider;
+                var agenticProvider = provider as IAgenticTokenProvider;
+                if ((agenticInstance ? agenticProvider == null : tenantProvider == null) || string.IsNullOrWhiteSpace(botId)
+                    || (!agenticInstance && !string.Equals(provider.ConnectionSettings?.ClientId, botId, StringComparison.OrdinalIgnoreCase)))
+                {
+                    throw new InvalidOperationException("The selected file connection does not support the authenticated identity's file token flow.");
+                }
+
+                tokenFailure = Resources.FileSharePointUnexpectedActivity;
+                string tenantId = GetStringProperty(metadata, "tenantId");
+                if (string.IsNullOrWhiteSpace(tenantId) && agenticInstance)
+                {
+                    tenantId = turnContext.Activity.GetAgenticTenantId();
+                }
+                if (string.IsNullOrWhiteSpace(tenantId))
+                {
+                    var channelData = ProtocolJsonSerializer.ToObject<JsonElement>(turnContext.Activity.ChannelData);
+                    if (channelData.ValueKind == JsonValueKind.Object && channelData.TryGetProperty("tenant", out var tenant))
+                    {
+                        tenantId = GetStringProperty(tenant, "id");
+                    }
+                }
+                if (string.IsNullOrWhiteSpace(tenantId))
+                {
+                    throw new InvalidOperationException("The file and activity have no tenant ID.");
+                }
+
+                tokenFailure = agenticInstance ? Resources.FileSharePointAgenticCredentialFailed : Resources.FileSharePointCredentialFailed;
+                string resource = $"https://{uri.Host}";
+                token = agenticInstance
+                    ? await agenticProvider.GetAgenticInstanceTokenAsync(
+                        tenantId, recipient.AgenticAppId, [$"{resource}/.default"], cancellationToken).ConfigureAwait(false)
+                    : await tenantProvider.GetAccessTokenAsync(
+                        tenantId, resource, [$"{resource}/.default"], requireNonSecretCredential: true,
+                        cancellationToken: cancellationToken).ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
+                if (string.IsNullOrWhiteSpace(token))
+                {
+                    throw new InvalidOperationException("The file token provider returned no token.");
+                }
+                bool? sharePointToken = IsSharePointToken(token);
+                if (sharePointToken != true)
+                {
+                    if (sharePointToken == false)
+                    {
+                        tokenFailure = Resources.FileSharePointUnexpectedAudience;
+                    }
+                    throw new InvalidOperationException("The file token is unreadable or was not issued for SharePoint.");
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                token = null;
+                LogFileFailure(ErrorHelper.FileSharePointTokenException, nameof(ErrorHelper.FileSharePointTokenException), tokenFailure);
+                if (!HasTemporaryAuthorization(uri))
+                {
+                    return null;
+                }
+            }
+
+            return await DownloadFileAsync(
+                attachment, uri, token == null ? null : new AuthenticationHeaderValue("Bearer", token),
+                requireHttps: true, retainAuthorizationOnSameOriginRedirects: true, cancellationToken, DownloadKind.BotFile).ConfigureAwait(false);
+        }
+
+        private static string GetStringProperty(JsonElement value, string name)
+            => value.ValueKind == JsonValueKind.Object && value.TryGetProperty(name, out var property)
+                ? property.ValueKind switch
+                {
+                    JsonValueKind.String => property.GetString(),
+                    JsonValueKind.Null => null,
+                    _ => throw new JsonException("Tenant metadata must be a string.")
+                }
+                : null;
+
+        private static bool HasTemporaryAuthorization(Uri uri)
+            => uri.Query.TrimStart('?').Split('&')
+                .Any(parameter => string.Equals(
+                    Uri.UnescapeDataString(parameter.Split('=')[0]), "tempauth", StringComparison.OrdinalIgnoreCase));
+
+        private static bool? IsSharePointToken(string token)
+        {
+            string[] segments = token.Split('.');
+            if (segments.Length < 2)
+            {
+                return null;
+            }
+
+            try
+            {
+                string payload = segments[1].Replace('-', '+').Replace('_', '/');
+                payload = payload.PadRight(payload.Length + ((4 - payload.Length % 4) % 4), '=');
+                using var document = JsonDocument.Parse(Convert.FromBase64String(payload));
+                if (document.RootElement.ValueKind != JsonValueKind.Object
+                    || !document.RootElement.TryGetProperty("aud", out var audienceClaim)
+                    || audienceClaim.ValueKind != JsonValueKind.String)
+                {
+                    return null;
+                }
+
+                string audience = audienceClaim.GetString();
+                const string sharePointAppId = "00000003-0000-0ff1-ce00-000000000000";
+                string appIdAudience = audience.StartsWith("api://", StringComparison.OrdinalIgnoreCase)
+                    ? audience.Substring(6) : audience;
+                if (appIdAudience.StartsWith(sharePointAppId, StringComparison.OrdinalIgnoreCase)
+                    && (appIdAudience.Length == sharePointAppId.Length || appIdAudience[sharePointAppId.Length] == '/'))
+                {
+                    return true;
+                }
+
+                if (!Uri.TryCreate(audience, UriKind.Absolute, out var resource)
+                    || (resource.Scheme != Uri.UriSchemeHttps && resource.Scheme != Uri.UriSchemeHttp))
+                {
+                    return false;
+                }
+
+                string host = resource.Host.Length > 0 && resource.Host[resource.Host.Length - 1] == '.'
+                    ? resource.Host.Substring(0, resource.Host.Length - 1) : resource.Host;
+                return host.EndsWith(".sharepoint.com", StringComparison.OrdinalIgnoreCase)
+                    || host.EndsWith(".sharepoint.us", StringComparison.OrdinalIgnoreCase)
+                    || host.EndsWith(".sharepoint-mil.us", StringComparison.OrdinalIgnoreCase)
+                    || host.EndsWith(".sharepoint.cn", StringComparison.OrdinalIgnoreCase);
+            }
+            catch (Exception exception) when (exception is FormatException or JsonException or ArgumentException or InvalidOperationException)
+            {
+                return null;
+            }
+        }
+
+        private enum FileActor { Bot, AgenticUser, AgenticAppInstance, UnknownAgentic }
+
+        private static FileActor GetFileActor(ChannelAccount recipient)
+        {
+            if (!string.IsNullOrEmpty(recipient?.AgenticUserId)
+                || string.Equals(recipient?.Role, RoleTypes.AgenticUser, StringComparison.OrdinalIgnoreCase))
+            {
+                return FileActor.AgenticUser;
+            }
+            if (!string.IsNullOrEmpty(recipient?.AgenticAppId)
+                || string.Equals(recipient?.Role, RoleTypes.AgenticIdentity, StringComparison.OrdinalIgnoreCase))
+            {
+                return FileActor.AgenticAppInstance;
+            }
+            if (recipient != null && (recipient.AgenticAppId != null || recipient.AgenticUserId != null
+                || recipient.Properties?.Keys.Any(key => string.Equals(key, "agenticAppBlueprintId", StringComparison.OrdinalIgnoreCase)) == true))
+            {
+                return FileActor.UnknownAgentic;
+            }
+            return FileActor.Bot;
         }
 
         private async Task<InputFile?> DownloadInlineImageAsync(
@@ -211,7 +422,9 @@ namespace Microsoft.Agents.Builder.App
 
             var file = await DownloadFileAsync(
                 attachment, uri, _options.UseAnonymous ? null : state.Authorization,
-                requireHttps: true, retainAuthorizationOnSameOriginRedirects: true, cancellationToken).ConfigureAwait(false);
+                requireHttps: true, retainAuthorizationOnSameOriginRedirects: true, cancellationToken,
+                GetFileActor(turnContext.Activity.Recipient) == FileActor.AgenticUser
+                    ? DownloadKind.AgenticInlineImage : DownloadKind.InlineImage).ConfigureAwait(false);
             if (file != null)
             {
                 M365InlineImage.SetDownloadedMetadata(file, attachment, id, state.Hints);
@@ -225,15 +438,22 @@ namespace Microsoft.Agents.Builder.App
             Func<Uri, Task<string>> getGraphAccessToken, CancellationToken cancellationToken)
         {
             string scope = turnContext.Activity.Conversation?.ConversationType ?? "personal";
-            if (_options.UseAnonymous || metadata.ValueKind != JsonValueKind.Object
-                || string.IsNullOrWhiteSpace(attachment.Name)
-                || !string.Equals(turnContext.Activity.Recipient?.Role, RoleTypes.AgenticUser, StringComparison.OrdinalIgnoreCase)
-                || string.IsNullOrWhiteSpace(turnContext.Activity.GetAgenticTenantId())
-                || string.IsNullOrWhiteSpace(turnContext.Activity.GetAgenticInstanceId())
-                || string.IsNullOrWhiteSpace(turnContext.Activity.GetAgenticUser())
-                || (scope != "personal" && scope != "groupChat" && scope != "channel"))
+            if (scope != "personal" && scope != "groupChat" && scope != "channel")
             {
-                _logger.LogWarning("Shared file skipped because its metadata, conversation scope, or agentic-user identity is unsupported.");
+                LogUnsupportedFileScope(scope);
+                return null;
+            }
+
+            if (_options.UseAnonymous || AgentClaims.AllowAnonymous(turnContext.Identity)
+                || metadata.ValueKind != JsonValueKind.Object
+                || string.IsNullOrWhiteSpace(attachment.Name)
+                || GetFileActor(turnContext.Activity.Recipient) != FileActor.AgenticUser
+                || string.IsNullOrWhiteSpace(turnContext.Activity.GetAgenticTenantId())
+                || string.IsNullOrWhiteSpace(turnContext.Activity.Recipient.AgenticAppId)
+                || string.IsNullOrWhiteSpace(turnContext.Activity.Recipient.AgenticUserId))
+            {
+                LogFileFailure(ErrorHelper.FileCredentialException, nameof(ErrorHelper.FileCredentialException),
+                    Resources.FileGraphUnexpectedActivity);
                 return null;
             }
 
@@ -243,7 +463,8 @@ namespace Microsoft.Agents.Builder.App
                 || graphBaseUri.Scheme != Uri.UriSchemeHttps || !string.IsNullOrEmpty(graphBaseUri.UserInfo)
                 || !string.IsNullOrEmpty(graphBaseUri.Query) || !string.IsNullOrEmpty(graphBaseUri.Fragment))
             {
-                _logger.LogWarning("Shared file skipped because its sharing URL or configured Graph endpoint is invalid.");
+                LogFileFailure(ErrorHelper.FileCredentialException, nameof(ErrorHelper.FileCredentialException),
+                    Resources.FileGraphUnexpectedActivity);
                 return null;
             }
 
@@ -262,35 +483,41 @@ namespace Microsoft.Agents.Builder.App
                 ContentUrl = attachment.ContentUrl,
                 ContentType = "application/octet-stream"
             };
-            var file = await DownloadFileAsync(
+            return await DownloadFileAsync(
                 downloadAttachment, graphUri, new AuthenticationHeaderValue("Bearer", token),
-                requireHttps: true, retainAuthorizationOnSameOriginRedirects: true, cancellationToken).ConfigureAwait(false);
-            if (file == null)
-            {
-                _logger.LogWarning("Agentic-user shared file could not be downloaded through Graph; check file permissions and sharing.");
-            }
-            return file;
+                requireHttps: true, retainAuthorizationOnSameOriginRedirects: true, cancellationToken, DownloadKind.Graph).ConfigureAwait(false);
+        }
+
+        private void LogUnsupportedFileScope(string scope)
+        {
+            string diagnosticScope = scope.Length > 0 && scope.Length <= 64
+                && scope.All(character => char.IsLetterOrDigit(character) || character == '_' || character == '-')
+                    ? scope : "unknown";
+            LogFileFailure(ErrorHelper.FileScopeNotSupportedException, nameof(ErrorHelper.FileScopeNotSupportedException),
+                diagnosticScope);
         }
 
         private async Task<string> GetAgenticGraphTokenAsync(ITurnContext turnContext, Uri graphUri, CancellationToken cancellationToken)
         {
             try
             {
-                if (GetTokenProvider(turnContext) is not IAgenticTokenProvider provider)
+                if (GetAgenticFileTokenProvider(turnContext) is not IAgenticTokenProvider provider)
                 {
-                    _logger.LogWarning("Shared file skipped because the configured connection has no agentic-user token provider.");
+                    LogFileFailure(ErrorHelper.FileCredentialException, nameof(ErrorHelper.FileCredentialException),
+                        Resources.FileGraphNoCredential);
                     return null;
                 }
 
                 string token = await provider.GetAgenticUserTokenAsync(
                     turnContext.Activity.GetAgenticTenantId(),
-                    turnContext.Activity.GetAgenticInstanceId(),
-                    turnContext.Activity.GetAgenticUser(),
+                    turnContext.Activity.Recipient.AgenticAppId,
+                    turnContext.Activity.Recipient.AgenticUserId,
                     [$"{graphUri.GetLeftPart(UriPartial.Authority)}/.default"],
                     cancellationToken).ConfigureAwait(false);
                 if (string.IsNullOrEmpty(token) || HasNoFilePermissions(token))
                 {
-                    _logger.LogWarning("Shared file skipped because the agentic-user Graph token is missing or has no Files.* or Sites.* permission.");
+                    LogFileFailure(ErrorHelper.FileCredentialException, nameof(ErrorHelper.FileCredentialException),
+                        Resources.FileGraphNoPermissions);
                     return null;
                 }
 
@@ -300,11 +527,10 @@ namespace Microsoft.Agents.Builder.App
             {
                 throw;
             }
-            catch (Exception exception)
+            catch (Exception)
             {
-                _logger.LogWarning(
-                    "Shared file skipped because agentic-user Graph token acquisition failed ({ErrorType}).",
-                    exception.GetType().Name);
+                LogFileFailure(ErrorHelper.FileCredentialException, nameof(ErrorHelper.FileCredentialException),
+                    Resources.FileGraphNoPermissions);
                 return null;
             }
         }
@@ -369,7 +595,19 @@ namespace Microsoft.Agents.Builder.App
             return accessTokenProvider;
         }
 
-        private static bool TryGetPreAuthorizedDownloadUrl(Attachment attachment, out string downloadUrl, out JsonElement content)
+        private IAccessTokenProvider GetAgenticFileTokenProvider(ITurnContext turnContext)
+        {
+            var provider = GetTokenProvider(turnContext);
+            // Connection routing already handles role-based agentic turns; file IDs also identify omitted-role turns.
+            if (string.IsNullOrEmpty(_options.TokenProviderName) && !turnContext.Activity.IsAgenticRequest()
+                && !string.IsNullOrEmpty(provider?.ConnectionSettings?.AlternateBlueprintConnectionName))
+            {
+                return _connections.GetConnection(provider.ConnectionSettings.AlternateBlueprintConnectionName);
+            }
+            return provider;
+        }
+
+        private static bool TryGetDownloadUrl(Attachment attachment, out string downloadUrl, out JsonElement content)
         {
             downloadUrl = null;
             content = default;
@@ -393,7 +631,7 @@ namespace Microsoft.Agents.Builder.App
 
         private async Task<InputFile?> DownloadFileAsync(
             Attachment attachment, Uri downloadUri, AuthenticationHeaderValue authorization, bool requireHttps,
-            bool retainAuthorizationOnSameOriginRedirects, CancellationToken cancellationToken)
+            bool retainAuthorizationOnSameOriginRedirects, CancellationToken cancellationToken, DownloadKind kind = DownloadKind.Generic)
         {
             string? name = attachment.Name;
 
@@ -410,7 +648,7 @@ namespace Microsoft.Agents.Builder.App
                         cancellationToken).ConfigureAwait(false);
                     if (response == null)
                     {
-                        LogDownloadFailure(statusCode: null);
+                        _logger.LogWarning("Attachment download skipped because URL validation refused the request.");
                         return null;
                     }
                 }
@@ -428,7 +666,7 @@ namespace Microsoft.Agents.Builder.App
                     // Failed to download file
                     if (!response.IsSuccessStatusCode)
                     {
-                        LogDownloadFailure(response.StatusCode);
+                        LogDownloadFailure(response, downloadUri, authorization != null, kind);
                         return null;
                     }
 
@@ -462,13 +700,6 @@ namespace Microsoft.Agents.Builder.App
             }
         }
 
-        private void LogDownloadFailure(HttpStatusCode? statusCode)
-        {
-            _logger.LogWarning(
-                "Attachment download skipped; HTTP status {StatusCode} (no status means URL validation refused the request).",
-                (int?)statusCode);
-        }
-
         private sealed class InlineImageState(Dictionary<string, string> hints)
         {
             public Dictionary<string, string> Hints { get; } = hints;
@@ -481,7 +712,17 @@ namespace Microsoft.Agents.Builder.App
     /// </summary>
     public class M365AttachmentDownloaderOptions
     {
+        /// <summary>
+        /// Gets or sets the connection name. Bot file downloads require the bot's own client ID and
+        /// <see cref="Microsoft.Agents.Authentication.ITenantAccessTokenProvider"/> with a non-secret credential.
+        /// Agentic file downloads use <see cref="Microsoft.Agents.Authentication.IAgenticTokenProvider"/>.
+        /// </summary>
         public string TokenProviderName { get; set; }
+
+        /// <summary>
+        /// Gets or sets whether to omit credentials. A <c>downloadUrl</c> still requires a <c>tempauth</c>
+        /// query parameter for anonymous fallback; this option does not allow unsigned anonymous bot file downloads.
+        /// </summary>
         public bool UseAnonymous { get; set; } = false;
         public IList<string> Scopes { get; set; } = null;
 

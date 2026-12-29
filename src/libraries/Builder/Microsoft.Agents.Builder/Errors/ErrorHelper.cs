@@ -95,5 +95,16 @@ namespace Microsoft.Agents.Builder.Errors
         internal static readonly AgentErrorDefinition ProactiveTurnContextUnavailable = new AgentErrorDefinition(-50050, Properties.Resources.ProactiveTurnContextUnavailable, "https://aka.ms/M365AgentsErrorCodes/#-50050");
         // AgenticAuthorization (Application)
         internal static readonly AgentErrorDefinition AgenticAuthorizationNotConfigured = new AgentErrorDefinition(-50049, Properties.Resources.AgenticAuthorizationNotConfigured, "https://aka.ms/M365AgentsErrorCodes/#-50049");
+
+        // Attachment download diagnostics use the corresponding teams.net exception names.
+        internal static readonly AgentErrorDefinition FileSharePointTokenException = new AgentErrorDefinition(-50051, Properties.Resources.FileSharePointTokenException, "https://aka.ms/M365AgentsErrorCodes/#-50051");
+        internal static readonly AgentErrorDefinition FileCredentialException = new AgentErrorDefinition(-50052, Properties.Resources.FileCredentialException, "https://aka.ms/M365AgentsErrorCodes/#-50052");
+        internal static readonly AgentErrorDefinition FileAccessException = new AgentErrorDefinition(-50053, Properties.Resources.FileAccessException, "https://aka.ms/M365AgentsErrorCodes/#-50053");
+        internal static readonly AgentErrorDefinition FileUrlExpiredException = new AgentErrorDefinition(-50054, Properties.Resources.FileUrlExpiredException, "https://aka.ms/M365AgentsErrorCodes/#-50054");
+        internal static readonly AgentErrorDefinition FileDownloadException = new AgentErrorDefinition(-50055, Properties.Resources.FileDownloadException, "https://aka.ms/M365AgentsErrorCodes/#-50055");
+        internal static readonly AgentErrorDefinition FileScopeNotSupportedException = new AgentErrorDefinition(-50056, Properties.Resources.FileScopeNotSupportedException, "https://aka.ms/M365AgentsErrorCodes/#-50056");
+        internal static readonly AgentErrorDefinition InlineImageAccessException = new AgentErrorDefinition(-50057, Properties.Resources.InlineImageAccessException, "https://aka.ms/M365AgentsErrorCodes/#-50057");
+        internal static readonly AgentErrorDefinition InlineImageTransformationException = new AgentErrorDefinition(-50058, Properties.Resources.InlineImageTransformationException, "https://aka.ms/M365AgentsErrorCodes/#-50058");
+        internal static readonly AgentErrorDefinition HttpRequestException = new AgentErrorDefinition(-50059, Properties.Resources.AttachmentHttpRequestException, "https://aka.ms/M365AgentsErrorCodes/#-50059");
     }
 }

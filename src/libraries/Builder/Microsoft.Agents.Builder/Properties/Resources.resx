@@ -314,4 +314,109 @@
     <value>No IChannelAdapterRegistry is available to resolve the adapter for channelId '{0}'. Ensure AddCloudAdapter has been called so the registry is registered.</value>
     <comment>Raised when a channelId-based Proactive overload is used but no adapter registry is available.</comment>
   </data>
+  <data name="FileSharePointTokenException" xml:space="preserve">
+    <value>FileSharePointTokenException: cannot download file: {0}</value>
+  </data>
+  <data name="FileCredentialException" xml:space="preserve">
+    <value>FileCredentialException: cannot fetch file bytes through Graph: {0}</value>
+  </data>
+  <data name="FileAccessException" xml:space="preserve">
+    <value>FileAccessException: {0}</value>
+  </data>
+  <data name="FileUrlExpiredException" xml:space="preserve">
+    <value>FileUrlExpiredException: file download URL expired before any bytes were fetched. The URL is short-lived and cannot be renewed, so the file has to be sent again. Download on arrival rather than delaying the download.</value>
+  </data>
+  <data name="FileDownloadException" xml:space="preserve">
+    <value>FileDownloadException: cannot download file: {0}</value>
+  </data>
+  <data name="FileScopeNotSupportedException" xml:space="preserve">
+    <value>FileScopeNotSupportedException: downloading files from '{0}' conversations is not supported via SDK at this time</value>
+  </data>
+  <data name="InlineImageAccessException" xml:space="preserve">
+    <value>InlineImageAccessException: cannot download inline image: {0}</value>
+  </data>
+  <data name="InlineImageTransformationException" xml:space="preserve">
+    <value>InlineImageTransformationException: cannot download inline image: the Teams service could not convert it for download (status 415). Some image formats, such as BMP and AVIF, cannot be converted by the Teams service, so Teams shows a placeholder, and they cannot be downloaded. Ask the user to send the image as a file attachment instead</value>
+  </data>
+  <data name="AttachmentHttpRequestException" xml:space="preserve">
+    <value>HttpRequestException: {0}</value>
+  </data>
+  <data name="FileSharePointNoCredential" xml:space="preserve">
+    <value>the bot has no usable certificate, federated identity credential or managed identity for downloads. Configure a tenant-aware connection for the authenticated bot's own identity.</value>
+  </data>
+  <data name="FileSharePointCredentialFailed" xml:space="preserve">
+    <value>couldn't get a SharePoint token. Check the tenant ID and the bot's certificate, federated identity credential or managed identity; SharePoint doesn't accept client-secret tokens for downloads.</value>
+  </data>
+  <data name="FileSharePointAgenticNoCredential" xml:space="preserve">
+    <value>no usable agentic app instance credential was available. Check the agentic app ID and the selected agentic token provider; the bot's token is never substituted.</value>
+  </data>
+  <data name="FileSharePointAgenticCredentialFailed" xml:space="preserve">
+    <value>couldn't get a SharePoint token for the agentic app instance. Check its tenant ID, agentic app ID and the selected agentic token provider; the bot's token is never substituted.</value>
+  </data>
+  <data name="FileSharePointUnexpectedActivity" xml:space="preserve">
+    <value>unexpected activity: the file and activity must provide a valid tenant ID</value>
+  </data>
+  <data name="FileSharePointUnexpectedAudience" xml:space="preserve">
+    <value>unexpected activity: the download URL isn't on SharePoint or OneDrive</value>
+  </data>
+  <data name="FileGraphNoCredential" xml:space="preserve">
+    <value>no Graph credential was available</value>
+  </data>
+  <data name="FileGraphNoPermissions" xml:space="preserve">
+    <value>the agentic user has no usable Graph permissions. An agent identity gets Graph scopes from its blueprint's inheritable permissions or from a direct grant, and an administrator must consent to them. See https://learn.microsoft.com/entra/agent-id/concept-inheritable-permissions</value>
+  </data>
+  <data name="FileGraphUnexpectedActivity" xml:space="preserve">
+    <value>unexpected activity: file metadata, sharing URL, Graph endpoint or agentic-user identity is missing or unsupported</value>
+  </data>
+  <data name="FileGraphTokenRejected" xml:space="preserve">
+    <value>cannot fetch file bytes through Graph: the token presented for the agentic user was rejected. It may have expired, or been issued for the wrong audience or tenant</value>
+  </data>
+  <data name="FileGraphAccessDenied" xml:space="preserve">
+    <value>cannot fetch file bytes through Graph: access was denied for the agentic user. The required scope may not be consented, the file may never have been shared with that identity, or the drive item may not exist</value>
+  </data>
+  <data name="FileSharePointAccessDenied" xml:space="preserve">
+    <value>cannot download file: SharePoint refused the request for the app (status {0}). {1}</value>
+  </data>
+  <data name="FileUrlFresh" xml:space="preserve">
+    <value>The download URL hasn't expired, so sending the file again likely won't help.</value>
+  </data>
+  <data name="FileUrlExpiryUnknown" xml:space="preserve">
+    <value>The download URL's expiry couldn't be read, so it isn't known to have expired. If the file wasn't sent recently, it may have to be sent again.</value>
+  </data>
+  <data name="FileDownloadNotFound" xml:space="preserve">
+    <value>the file wasn't found (status {0}). It may have been deleted or moved.</value>
+  </data>
+  <data name="FileDownloadThrottled" xml:space="preserve">
+    <value>the request was throttled (status {0}). {1}</value>
+  </data>
+  <data name="FileDownloadFailed" xml:space="preserve">
+    <value>the request failed (status {0}).</value>
+  </data>
+  <data name="FileRetryLater" xml:space="preserve">
+    <value>Retry later.</value>
+  </data>
+  <data name="FileRetryAfter" xml:space="preserve">
+    <value>Retry after {0}.</value>
+  </data>
+  <data name="FileRetryAfterSeconds" xml:space="preserve">
+    <value>Retry after {0} seconds.</value>
+  </data>
+  <data name="InlineImageTokenRejected" xml:space="preserve">
+    <value>the Bot API token presented for {0} was rejected (status 401). It may have expired, or been issued for the wrong audience or tenant</value>
+  </data>
+  <data name="InlineImageAccessDenied" xml:space="preserve">
+    <value>access was denied for {0} (status 403). The identity is not allowed to read the image</value>
+  </data>
+  <data name="FileActorApp" xml:space="preserve">
+    <value>the app</value>
+  </data>
+  <data name="FileActorAgenticUser" xml:space="preserve">
+    <value>the agentic user</value>
+  </data>
+  <data name="FileGraphHttpFailure" xml:space="preserve">
+    <value>failed to download file through Graph as 'AgenticUser': {0}</value>
+  </data>
+  <data name="InlineImageHttpFailure" xml:space="preserve">
+    <value>failed to download inline image for {0}: {1}</value>
+  </data>
 </root>

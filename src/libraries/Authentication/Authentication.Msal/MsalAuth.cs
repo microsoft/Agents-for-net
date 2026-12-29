@@ -15,6 +15,7 @@ using Microsoft.Identity.Client;
 using Microsoft.Identity.Client.AppConfig;
 using Microsoft.Identity.Client.Extensibility;
 using Microsoft.Identity.Web;
+using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.LoggingExtensions;
 using System;
 using System.Collections.Concurrent;
@@ -35,7 +36,7 @@ namespace Microsoft.Agents.Authentication.Msal
     /// This class is used to acquire access tokens using the Microsoft Authentication Library(MSAL).
     /// </summary>
     /// <see href="https://learn.microsoft.com/en-us/entra/identity-platform/msal-overview"/>
-    public class MsalAuth : IAccessTokenProvider, IOBOExchange, IMSALProvider, IAgenticTokenProvider
+    public class MsalAuth : ITenantAccessTokenProvider, IOBOExchange, IMSALProvider, IAgenticTokenProvider
     {
         private readonly MSALHttpClientFactory _msalHttpClient;
         private readonly IServiceProvider _systemServiceProvider;
@@ -78,6 +79,95 @@ namespace Microsoft.Agents.Authentication.Msal
         {
             var result = await InternalGetAccessTokenAsync(resourceUrl, scopes, forceRefresh).ConfigureAwait(false);
             return result.AccessToken;
+        }
+
+        /// <inheritdoc/>
+        public async Task<string> GetAccessTokenAsync(
+            string tenantId, string resourceUrl, IList<string> scopes,
+            bool requireNonSecretCredential = false, bool forceRefresh = false,
+            CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!Guid.TryParse(tenantId, out var tenant) || tenant == Guid.Empty)
+            {
+                throw new ArgumentException("A specific tenant ID is required.", nameof(tenantId));
+            }
+            if (!Uri.TryCreate(resourceUrl, UriKind.Absolute, out var resource)
+                || resource.Scheme != Uri.UriSchemeHttps || !string.IsNullOrEmpty(resource.UserInfo))
+            {
+                throw new ArgumentException("An HTTPS resource URL is required.", nameof(resourceUrl));
+            }
+            if (scopes == null || scopes.Count == 0 || scopes.Any(string.IsNullOrWhiteSpace))
+            {
+                throw new ArgumentException("Explicit scopes are required.", nameof(scopes));
+            }
+            if (requireNonSecretCredential && _connectionSettings.AuthType is not (
+                AuthTypes.Certificate or AuthTypes.CertificateSubjectName or AuthTypes.FederatedCredentials
+                or AuthTypes.WorkloadIdentity or AuthTypes.UserManagedIdentity or AuthTypes.SystemManagedIdentity))
+            {
+                throw new InvalidOperationException("The selected connection does not support non-secret app-only authentication.");
+            }
+
+            bool managedIdentity = _connectionSettings.AuthType is AuthTypes.UserManagedIdentity
+                or AuthTypes.SystemManagedIdentity or AuthTypes.IdentityProxyManager;
+            if (managedIdentity
+                && (!Guid.TryParse(_connectionSettings.TenantId, out var homeTenant) || homeTenant != tenant))
+            {
+                throw new InvalidOperationException("Managed identity requires its own explicitly configured tenant.");
+            }
+            if (managedIdentity && (scopes.Count != 1
+                || !string.Equals(scopes[0], resourceUrl.TrimEnd('/') + "/.default", StringComparison.OrdinalIgnoreCase)))
+            {
+                throw new ArgumentException("Managed identity requires the resource's default scope.", nameof(scopes));
+            }
+
+            // Use MSAL's identity/tenant/scope-aware cache, not the legacy resource-only channel cache.
+            var client = InnerCreateClientApplication(tenant.ToString());
+            if (client is IConfidentialClientApplication confidentialClient)
+            {
+                var result = await confidentialClient.AcquireTokenForClient(scopes)
+                    .WithTenantId(tenant.ToString())
+                    .WithForceRefresh(forceRefresh)
+                    .ExecuteAsync(cancellationToken).ConfigureAwait(false);
+                if (requireNonSecretCredential && IsClientSecretToken(result.AccessToken))
+                {
+                    // The shared MSAL cache may contain a token acquired by a client-secret connection.
+                    result = await confidentialClient.AcquireTokenForClient(scopes)
+                        .WithTenantId(tenant.ToString())
+                        .WithForceRefresh(true)
+                        .ExecuteAsync(cancellationToken).ConfigureAwait(false);
+                    if (IsClientSecretToken(result.AccessToken))
+                    {
+                        throw new InvalidOperationException("The acquired token was issued for a client secret.");
+                    }
+                }
+                return result.AccessToken;
+            }
+            if (client is IManagedIdentityApplication identityClient)
+            {
+                var result = await identityClient.AcquireTokenForManagedIdentity(resourceUrl)
+                    .WithForceRefresh(forceRefresh)
+                    .ExecuteAsync(cancellationToken).ConfigureAwait(false);
+                return result.AccessToken;
+            }
+
+            throw new InvalidOperationException("The selected connection does not support app-only authentication.");
+        }
+
+        private static bool IsClientSecretToken(string token)
+        {
+            try
+            {
+                var jwt = new JsonWebToken(token);
+                string method = jwt.TryGetPayloadValue("appidacr", out string appidacr) ? appidacr
+                    : jwt.TryGetPayloadValue("azpacr", out string azpacr) ? azpacr
+                    : null;
+                return method == "1";
+            }
+            catch (ArgumentException)
+            {
+                return false;
+            }
         }
 
         internal async Task<AuthenticationResult> InternalGetAccessTokenAsync(string resourceUrl, IList<string> scopes, bool forceRefresh = false)
