@@ -103,6 +103,50 @@ namespace Microsoft.Agents.Hosting.AspNetCore.Tests
             Assert.Contains("AGENTSSDK_ALLOW_ANONYMOUS", exception.Message);
         }
 
+        [Fact]
+        public void IsAgentAuthorizationConfigured_AgentDefaultsWithoutSchemeThrows()
+        {
+            var builder = CreateBuilder(Environments.Production);
+            builder.Object.AddAgentDefaults();
+            using var services = builder.Object.Services.BuildServiceProvider();
+
+            var exception = Assert.Throws<InvalidOperationException>(() => services.IsAgentAuthorizationConfigured());
+
+            Assert.Contains("AddAgentAuthorization", exception.Message);
+        }
+
+        [Fact]
+        public void IsAgentAuthorizationConfigured_AgentDefaultsWithManualSchemeReturnsTrue()
+        {
+            var builder = CreateBuilder(Environments.Production);
+            builder.Object.AddAgentDefaults();
+            builder.Object.Services.AddAuthentication().AddCookie();
+            using var services = builder.Object.Services.BuildServiceProvider();
+
+            Assert.True(services.IsAgentAuthorizationConfigured());
+        }
+
+        [Fact]
+        public void IsAgentAuthorizationConfigured_DynamicallyAddedSchemeReturnsTrue()
+        {
+            var builder = CreateBuilder(Environments.Production);
+            builder.Object.AddAgentDefaults();
+            using var services = builder.Object.Services.BuildServiceProvider();
+            var provider = services.GetRequiredService<IAuthenticationSchemeProvider>();
+            provider.AddScheme(new AuthenticationScheme("Test", null, typeof(TestAuthenticationHandler)));
+
+            Assert.True(services.IsAgentAuthorizationConfigured());
+        }
+
+        [Fact]
+        public void IsAgentAuthorizationConfigured_CustomProviderDoesNotEnumerateSchemes()
+        {
+            var provider = new Mock<IAuthenticationSchemeProvider>(MockBehavior.Strict);
+            using var services = new ServiceCollection().AddSingleton(provider.Object).BuildServiceProvider();
+
+            Assert.True(services.IsAgentAuthorizationConfigured());
+        }
+
         [Theory]
         [InlineData(false, false, null, null, 401)]
         [InlineData(false, false, "valid", null, 200)]
