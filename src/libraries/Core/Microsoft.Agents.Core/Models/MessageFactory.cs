@@ -68,7 +68,7 @@ namespace Microsoft.Agents.Core.Models
         /// // Create the activity and add suggested actions.
         /// var activity = MessageFactory.SuggestedActions(
         ///     new string[] { "red", "green", "blue" },
-        ///     text: "Choose a color");
+        ///     text: "Choose a color", ssml: null, inputHint: null);
         ///
         /// // Send the activity as a reply to the user.
         /// await context.SendActivity(activity);
@@ -77,13 +77,13 @@ namespace Microsoft.Agents.Core.Models
         /// <param name="actions">
         /// The text of the actions to create.
         /// </param>
-        /// <param name="text">The text of the message to send.</param>
-        /// <param name="ssml">Optional, text to be spoken by your Agent on a speech-enabled
-        /// channel.</param>
-        /// <param name="inputHint">Optional, indicates whether your Agent is accepting,
+        /// <param name="text">The message text, or <c>null</c> to omit it.</param>
+        /// <param name="ssml">Text to speak on a speech-enabled channel, or <c>null</c>
+        /// to omit speech.</param>
+        /// <param name="inputHint">Indicates whether your Agent is accepting,
         /// expecting, or ignoring user input after the message is delivered to the client.
         /// One of: "acceptingInput", "ignoringInput", or "expectingInput".
-        /// Default is "acceptingInput".</param>
+        /// Pass <c>null</c> for "acceptingInput".</param>
         /// <returns>A message activity containing the suggested actions.</returns>
         /// <exception cref="System.ArgumentNullException">
         /// <paramref name="actions"/> is <c>null</c>.</exception>
@@ -93,7 +93,7 @@ namespace Microsoft.Agents.Core.Models
         /// <see cref="Microsoft.Agents.Core.Models.ActionTypes.ImBack"/>.
         /// </remarks>
         /// <seealso cref="Microsoft.Agents.Core.Models.MessageFactory.SuggestedActions(System.Collections.Generic.IEnumerable{Microsoft.Agents.Core.Models.CardAction}, System.String, System.String, System.String)"/>
-        public static IActivity SuggestedActions(IEnumerable<string> actions, string text = null, string ssml = null, string inputHint = null)
+        public static IActivity SuggestedActions(IEnumerable<string> actions, string text, string ssml, string inputHint)
         {
             return SuggestedActions(actions, text, ssml, inputHint, null);
         }
@@ -164,7 +164,7 @@ namespace Microsoft.Agents.Core.Models
         ///         new CardAction(title: "red", type: ActionTypes.ImBack, value: "red"),
         ///         new CardAction( title: "green", type: ActionTypes.ImBack, value: "green"),
         ///         new CardAction(title: "blue", type: ActionTypes.ImBack, value: "blue")
-        ///     }, text: "Choose a color");
+        ///     }, text: "Choose a color", ssml: null, inputHint: null);
         ///
         /// // Send the activity as a reply to the user.
         /// await context.SendActivity(activity);
@@ -173,17 +173,17 @@ namespace Microsoft.Agents.Core.Models
         /// <param name="cardActions">
         /// The card actions to include.
         /// </param>
-        /// <param name="text">Optional, the text of the message to send.</param>
-        /// <param name="ssml">Optional, text to be spoken by your Agent on a speech-enabled
-        /// channel.</param>
-        /// <param name="inputHint">Optional, indicates whether your Agent is accepting,
+        /// <param name="text">The message text, or <c>null</c> to omit it.</param>
+        /// <param name="ssml">Text to speak on a speech-enabled channel, or <c>null</c>
+        /// to omit speech.</param>
+        /// <param name="inputHint">Indicates whether your Agent is accepting,
         /// expecting, or ignoring user input after the message is delivered to the client.
         /// One of: "acceptingInput", "ignoringInput", or "expectingInput".
-        /// Default is "acceptingInput".</param>
+        /// Pass <c>null</c> for "acceptingInput".</param>
         /// <returns>A message activity that contains the suggested actions.</returns>
         /// <exception cref="System.ArgumentNullException">
         /// <paramref name="cardActions"/> is <c>null</c>.</exception>
-        public static IActivity SuggestedActions(IEnumerable<CardAction> cardActions, string text = null, string ssml = null, string inputHint = null)
+        public static IActivity SuggestedActions(IEnumerable<CardAction> cardActions, string text, string ssml, string inputHint)
         {
             return SuggestedActions(cardActions, text, ssml, inputHint, null);
         }
