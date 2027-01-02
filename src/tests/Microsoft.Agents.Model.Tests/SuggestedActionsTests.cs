@@ -11,6 +11,27 @@ namespace Microsoft.Agents.Model.Tests
     public class SuggestedActionsTests
     {
         [Fact]
+        public void MessageFactoryAcceptsStringsWithOnlyText()
+        {
+            var message = MessageFactory.SuggestedActions(new[] { "red", "green", "blue" }, text: "Choose a color");
+
+            Assert.Equal("Choose a color", message.Text);
+            Assert.Equal(InputHints.AcceptingInput, message.InputHint);
+            Assert.Equal("red", message.SuggestedActions.Actions[0].Title);
+        }
+
+        [Fact]
+        public void MessageFactoryAcceptsCardActionsWithoutOptionalArguments()
+        {
+            var action = new CardAction(title: "red", type: ActionTypes.ImBack, value: "red");
+
+            var message = MessageFactory.SuggestedActions(new[] { action });
+
+            Assert.Same(action, Assert.Single(message.SuggestedActions.Actions));
+            Assert.Null(message.Text);
+        }
+
+        [Fact]
         public void SuggestedActionsInits()
         {
             var to = new List<string>() { "recipient1" };
