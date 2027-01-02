@@ -15,6 +15,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Net.Http;
 
 namespace Microsoft.Agents.Hosting.AspNetCore
@@ -582,7 +583,13 @@ namespace Microsoft.Agents.Hosting.AspNetCore
                 return false;
             }
 
-            if (services.GetService<IAuthenticationSchemeProvider>() == null)
+            // AddControllers registers the built-in provider even when no scheme was added.
+            // It returns a completed snapshot. Custom providers may resolve schemes on demand.
+            var provider = services.GetService<IAuthenticationSchemeProvider>();
+            if (provider == null ||
+                (provider.GetType() == typeof(AuthenticationSchemeProvider) &&
+                 provider.GetAllSchemesAsync() is { IsCompletedSuccessfully: true } schemes &&
+                 !schemes.Result.Any()))
             {
                 throw new InvalidOperationException(AgentAuthConfigured.ConfigurationHelp);
             }
